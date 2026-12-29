@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 import time
@@ -19,7 +20,31 @@ CLUB_TZ = ZoneInfo("America/New_York")
 GOLD_COLOR = 0xD4AF37
 
 DEFAULT_GUILD_ID = 1392881628648308857
-DEFAULT_AVAIL_CHANNEL_ID = 1542646321817587852  # #📋│teamsheet-rsvp
+DEFAULT_AVAIL_CHANNEL_ID = 1542646321817587852  # #📋│weekly-availability
+
+# Pre-seeded 20-player availability DM list (permanent Discord User IDs)
+DEFAULT_REMIND_USER_IDS: List[int] = [
+    704051942028083250,   # Alex | DM
+    747934348510232649,   # Alfie | ST
+    759187903246499911,   # Blackman | CB
+    916565438228484136,   # Chaser | GK
+    1189739347583447137,  # Codes | CB
+    1015826330786484305,  # Diablo | RM
+    614819315509755925,   # ImSpazix | RM
+    1367987144320090296,  # Kay | CAM
+    1508978430962827324,  # Matthew | GK
+    1392297802263957524,  # Max | CB
+    696800681088254013,   # Nappy | ST
+    1294079440455860272,  # Oaks | CB
+    1097322032812789811,  # Psephyr
+    744998424591466516,   # Rosa | CM
+    1520966061254639617,  # Solly | CB
+    726292075435261964,   # Sosa | CB
+    1317839101231239212,  # Stalker | GK
+    1489481650013470810,  # Tortuga | ST
+    519719726872526857,   # Unleash | DM
+    1172077942831063131,  # Zerox | DM
+]
 
 DAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 DAY_UPPER = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
@@ -101,7 +126,7 @@ POS_KEYWORDS = {
 
 
 # ==============================================================================
-# DATE, TIME RANGE, POSITION & EMBED HELPERS
+# DATE, TIME RANGE, POSITION & LARGE-FONT EMBED HELPERS
 # ==============================================================================
 
 def get_week_monday(ref: Optional[datetime] = None, next_week: bool = False) -> datetime:
@@ -234,7 +259,8 @@ def render_week_embed(
         pos_str = summarize_positions(full_entries)
         pos_tag = f"\n`{pos_str}`" if pos_str else ""
 
-        lines.append(f"{dot} **{heading}** — `{cnt}`{late_badge}{pos_tag}")
+        # Larger ### heading for clean mobile & desktop scanning
+        lines.append(f"### {dot} {heading} — `{cnt}`{late_badge}{pos_tag}")
         if full_entries:
             lines.append(" · ".join(nm for nm, _ in full_entries))
         else:
@@ -278,16 +304,121 @@ def render_week_embed(
 
 
 # ==============================================================================
+# IN-DISCORD REMINDER LIST MANAGER (ADD / REMOVE PLAYERS ANYTIME)
+# ==============================================================================
+
+class ReminderListManagerView(discord.ui.View):
+    def __init__(self, cog: "AvailabilityCog", guild: discord.Guild):
+        super().__init__(timeout=600)
+        self.cog = cog
+        self.guild = guild
+        self._build_items()
+
+    def build_embed(self) -> discord.Embed:
+        uids = self.cog.get_remind_user_ids(self.guild.id)
+        lines = [
+            "These players automatically receive an availability DM **on the posting day**, "
+            "plus a **follow-up reminder 2 days later** if they haven't responded yet.",
+            "",
+        ]
+        if uids:
+            entries = []
+            for uid in uids:
+                m = self.guild.get_member(uid)
+                entries.append(f"• **{m.display_name}** (<@{uid}>)" if m else f"• <@{uid}>")
+            lines.append(f"**Active List ({len(uids)})**")
+            lines.append("\n".join(entries))
+        else:
+            lines.append("*No players on the reminder list yet.*")
+
+        embed = discord.Embed(
+            title="Availability DM List",
+            description="\n".join(lines),
+            color=GOLD_COLOR,
+        )
+        embed.set_footer(text="Use the dropdowns below to add or remove players anytime")
+        return embed
+
+    def _build_items(self) -> None:
+        self.clear_items()
+        uids = self.cog.get_remind_user_ids(self.guild.id)
+
+        # Row 0: Add player(s)
+        add_sel = discord.ui.UserSelect(
+            placeholder="Add player(s) to Availability DM List...",
+            min_values=1,
+            max_values=10,
+            row=0,
+        )
+        add_sel.callback = self._on_add
+        self.add_item(add_sel)
+
+        # Row 1: Remove player(s) (only shown if list has members)
+        if uids:
+            rem_opts: List[discord.SelectOption] = []
+            for uid in uids[:25]:
+                m = self.guild.get_member(uid)
+                label = m.display_name[:100] if m else f"User {uid}"
+                rem_opts.append(discord.SelectOption(label=label, value=str(uid)))
+            rem_sel = discord.ui.Select(
+                placeholder="Remove player(s) from Availability DM List...",
+                min_values=1,
+                max_values=len(rem_opts),
+                options=rem_opts,
+                row=1,
+            )
+            rem_sel.callback = self._on_remove
+            self.add_item(rem_sel)
+
+        # Row 2: Reset to Default 20 + Done
+        btn_reset = discord.ui.Button(label="Reset Default 20", style=discord.ButtonStyle.secondary, row=2)
+        btn_reset.callback = self._on_reset
+        self.add_item(btn_reset)
+
+        btn_done = discord.ui.Button(label="Done", style=discord.ButtonStyle.primary, row=2)
+        btn_done.callback = self._on_done
+        self.add_item(btn_done)
+
+    async def _on_add(self, interaction: discord.Interaction):
+        chosen_ids = [int(v) for v in interaction.data["values"]]
+        uids = self.cog.get_remind_user_ids(self.guild.id)
+        for uid in chosen_ids:
+            m = self.guild.get_member(uid)
+            if m and m.bot:
+                continue
+            if uid not in uids:
+                uids.append(uid)
+        self.cog.set_remind_user_ids(self.guild.id, uids)
+        self._build_items()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    async def _on_remove(self, interaction: discord.Interaction):
+        to_remove = {int(v) for v in interaction.data["values"]}
+        uids = [uid for uid in self.cog.get_remind_user_ids(self.guild.id) if uid not in to_remove]
+        self.cog.set_remind_user_ids(self.guild.id, uids)
+        self._build_items()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    async def _on_reset(self, interaction: discord.Interaction):
+        self.cog.set_remind_user_ids(self.guild.id, list(DEFAULT_REMIND_USER_IDS))
+        self._build_items()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    async def _on_done(self, interaction: discord.Interaction):
+        uids = self.cog.get_remind_user_ids(self.guild.id)
+        await interaction.response.edit_message(
+            content=f"Saved! **{len(uids)}** player(s) are on the Availability DM List.",
+            embed=None,
+            view=None,
+        )
+
+
+# ==============================================================================
 # SHARED MOBILE & DESKTOP PICKER BASE (LATE / SUB ONLY + TIME RANGE DROPDOWN)
 # ==============================================================================
 
 class _BaseAvailabilityPickerView(discord.ui.View):
-    def __init__(
-        self,
-        week_start: str,
-        existing: dict,
-        is_preview: bool = False,
-    ):
+    def __init__(self, week_start: str, existing: dict, is_preview: bool = False):
         super().__init__(timeout=600)
         self.week_start = week_start
         self.is_preview = is_preview
@@ -498,7 +629,6 @@ class _BaseAvailabilityPickerView(discord.ui.View):
         self.unavailable = False
         self.late_panel_open = not self.late_panel_open
         if self.late_panel_open:
-            # Start with clean target selection so adding a new day never overwrites an existing late day
             self.late_target_days = set()
         self._build_items()
         await interaction.response.edit_message(content=self.build_content(), view=self)
@@ -614,18 +744,18 @@ class QuickGlanceDayView(discord.ui.View):
             desc_lines.extend(["", f"**Out All Week ({len(unavail_names)}):** {', '.join(unavail_names)}"])
 
         if self.guild:
-            cfg = self.cog.get_guild_cfg(self.guild.id)
-            rid = cfg.get("remind_role_id")
-            if rid:
-                role = self.guild.get_role(int(rid))
-                if role:
-                    responded_uids = {
-                        int(u) for u, r in responses.items()
-                        if r.get("unavailable") or r.get("days") or r.get("late_days")
-                    }
-                    missing = [m.display_name for m in role.members if not m.bot and m.id not in responded_uids]
-                    if missing:
-                        desc_lines.extend(["", f"**No Response Yet ({len(missing)}):** {', '.join(missing[:20])}"])
+            target_uids = self.cog.get_remind_user_ids(self.guild.id)
+            responded_uids = {
+                int(u) for u, r in responses.items()
+                if r.get("unavailable") or r.get("days") or r.get("late_days")
+            }
+            missing = []
+            for uid in target_uids:
+                if uid not in responded_uids:
+                    m = self.guild.get_member(uid)
+                    missing.append(m.display_name if m else f"<@{uid}>")
+            if missing:
+                desc_lines.extend(["", f"**No Response Yet ({len(missing)}):** {', '.join(missing[:20])}"])
 
         embed = discord.Embed(
             title=f"Quick Glance · {heading}",
@@ -679,7 +809,7 @@ class QuickGlanceDayView(discord.ui.View):
 
 
 # ==============================================================================
-# SANDBOX TEST VIEW (/schedule test — ZERO PUBLIC SPAM)
+# SANDBOX TEST VIEW (/availability test — ZERO PUBLIC SPAM)
 # ==============================================================================
 
 class SandboxTestCardView(discord.ui.View):
@@ -696,7 +826,7 @@ class SandboxTestCardView(discord.ui.View):
             "5": {"name": "Zerox | DM", "pos_group": "MID", "days": days, "late_days": [], "late_times": {}, "unavailable": False},
             "6": {"name": "Unleash | DM", "pos_group": "MID", "days": days[:5], "late_days": [], "late_times": {}, "unavailable": False},
             "7": {"name": "Kay | CAM", "pos_group": "MID", "days": [days[0], days[1], days[3], days[4]], "late_days": [days[2]], "late_times": {days[2]: "20:00-21:00"}, "unavailable": False},
-            "8": {"name": "Psephyr | LM", "pos_group": "MID", "days": days, "late_days": [], "late_times": {}, "unavailable": False},
+            "8": {"name": "Psephyr", "pos_group": "MID", "days": days, "late_days": [], "late_times": {}, "unavailable": False},
             "9": {"name": "Diablo | RM", "pos_group": "MID", "days": [days[1], days[2], days[3], days[5]], "late_days": [], "late_times": {}, "unavailable": False},
             "10": {"name": "Tortuga | ST", "pos_group": "ATT", "days": [days[0], days[1], days[3], days[6]], "late_days": [], "late_times": {}, "unavailable": False},
             "11": {"name": "Alfie | ST", "pos_group": "ATT", "days": [days[1], days[3], days[4]], "late_days": [days[0]], "late_times": {days[0]: "21:00-23:00"}, "unavailable": False},
@@ -805,7 +935,7 @@ class AvailabilityPickerView(_BaseAvailabilityPickerView):
             }
             self.late_target_days = set()
             self.late_panel_open = bool(self.late_days)
-            self.notice = "Copied your schedule from last week — tap Done to save!"
+            self.notice = "Copied your availability from last week — tap Done to save!"
         self._build_items()
         await interaction.response.edit_message(content=self.build_content(), view=self)
 
@@ -857,19 +987,19 @@ class AvailabilityPickerView(_BaseAvailabilityPickerView):
 
 
 # ==============================================================================
-# MAIN AVAILABILITY COG (/schedule ...)
+# MAIN AVAILABILITY COG (/availability ...)
 # ==============================================================================
 
 class AvailabilityCog(commands.Cog):
-    schedule_group = app_commands.Group(
-        name="schedule",
-        description="Manage weekly player availability, quick-glance checks, and reminders",
+    avail_group = app_commands.Group(
+        name="availability",
+        description="Manage weekly player availability, quick-glance checks, and DM reminders",
         default_permissions=discord.Permissions(manage_messages=True),
     )
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.data: dict = {"config": {}, "weeks": {}, "auto_posted": {}, "auto_reminded": {}}
+        self.data: dict = {"config": {}, "weeks": {}, "auto_posted": {}}
         self.load_data()
 
         self.bot.add_view(AvailabilityPublicView(self))
@@ -885,7 +1015,6 @@ class AvailabilityCog(commands.Cog):
                 self.data["config"] = loaded.get("config", {})
                 self.data["weeks"] = loaded.get("weeks", {})
                 self.data["auto_posted"] = loaded.get("auto_posted", {})
-                self.data["auto_reminded"] = loaded.get("auto_reminded", {})
             except Exception:
                 pass
 
@@ -897,7 +1026,18 @@ class AvailabilityCog(commands.Cog):
         cfg = self.data["config"].setdefault(gkey, {})
         if "channel_id" not in cfg and guild_id == DEFAULT_GUILD_ID:
             cfg["channel_id"] = DEFAULT_AVAIL_CHANNEL_ID
+        if "remind_user_ids" not in cfg:
+            cfg["remind_user_ids"] = list(DEFAULT_REMIND_USER_IDS)
         return cfg
+
+    def get_remind_user_ids(self, guild_id: int) -> List[int]:
+        cfg = self.get_guild_cfg(guild_id)
+        return [int(u) for u in cfg.get("remind_user_ids", [])]
+
+    def set_remind_user_ids(self, guild_id: int, user_ids: List[int]) -> None:
+        cfg = self.get_guild_cfg(guild_id)
+        cfg["remind_user_ids"] = [int(u) for u in user_ids]
+        self.save_data()
 
     def find_week_by_message(self, message_id: int) -> Optional[str]:
         for wk, info in self.data["weeks"].items():
@@ -960,15 +1100,18 @@ class AvailabilityCog(commands.Cog):
         week_start_str: str,
     ) -> Tuple[str, discord.Message]:
         week_key = f"{guild_id}:{week_start_str}"
-        existing_responses = self.data["weeks"].get(week_key, {}).get("responses", {})
+        existing = self.data["weeks"].get(week_key, {})
+        now_ts = int(time.time())
 
         self.data["weeks"][week_key] = {
             "guild_id": guild_id,
             "channel_id": channel.id,
             "message_id": 0,
             "week_start": week_start_str,
-            "created_at": int(time.time()),
-            "responses": existing_responses,
+            "created_at": existing.get("created_at", now_ts),
+            "posted_at": now_ts,
+            "reminded_2d": False,
+            "responses": existing.get("responses", {}),
         }
 
         embed = self.build_public_embed(week_key)
@@ -997,25 +1140,20 @@ class AvailabilityCog(commands.Cog):
         view = AvailabilityPickerView(self, week_key, interaction.user.id)
         await interaction.response.send_message(content=view.build_content(), view=view, ephemeral=True)
 
-    async def send_non_responder_dms(self, guild: discord.Guild, week_key: Optional[str] = None) -> Tuple[str, List[str], List[str]]:
-        cfg = self.get_guild_cfg(guild.id)
-        role_id = cfg.get("remind_role_id")
-        if not role_id:
-            return "No reminder role is set yet. Run `/schedule role @Role` first.", [], []
-
+    # --- Send Initial Post-Day DMs or 2-Day Non-Responder Follow-Up DMs ---
+    async def send_availability_dms(
+        self,
+        guild: discord.Guild,
+        week_key: Optional[str] = None,
+        mode: str = "reminder",
+    ) -> Tuple[str, List[str], List[str]]:
         wk = week_key or self.latest_week_key(guild.id)
         if not wk or wk not in self.data["weeks"]:
-            return "No active weekly availability sheet found. Run `/schedule create` first.", [], []
+            return "No active weekly availability sheet found. Run `/availability create` first.", [], []
 
-        role = guild.get_role(int(role_id))
-        if not role:
-            return "The configured reminder role was deleted. Set a new one with `/schedule role @Role`.", [], []
-
-        if self.bot.intents.members and not guild.chunked:
-            try:
-                await guild.chunk(cache=True)
-            except Exception:
-                pass
+        target_uids = self.get_remind_user_ids(guild.id)
+        if not target_uids:
+            return "No players are on the Availability DM List yet. Run `/availability list` to add players.", [], []
 
         week = self.data["weeks"][wk]
         responses = week.get("responses", {})
@@ -1024,30 +1162,50 @@ class AvailabilityCog(commands.Cog):
             if r.get("unavailable") or r.get("days") or r.get("late_days")
         }
 
-        missing_members = [m for m in role.members if not m.bot and m.id not in responded_uids]
-        if not missing_members:
-            return f"Everyone in {role.mention} has already submitted availability for **{format_week_range(week['week_start'])}**!", [], []
+        missing_uids = [uid for uid in target_uids if uid not in responded_uids]
+        if not missing_uids:
+            return f"Everyone on your **{len(target_uids)}**-player list has already submitted availability for **{format_week_range(week['week_start'])}**!", [], []
 
         rng = format_week_range(week["week_start"])
         t_start, t_end, _ = get_club_hours_timestamps(week["week_start"])
         jump_url = f"https://discord.com/channels/{week['guild_id']}/{week['channel_id']}/{week['message_id']}"
 
-        embed = discord.Embed(
-            title=f"Weekly Availability Reminder · {rng}",
-            description=(
-                "Please submit your availability for this week so management can build the matchday lineups.\n\n"
+        if mode == "initial":
+            title = f"Weekly Availability Open · {rng}"
+            desc = (
+                "The new weekly availability calendar is live! Please select the days you can play so management can plan the lineups.\n\n"
                 f"**Club Hours:** 8:00–11:00 PM EST (<t:{t_start}:t>–<t:{t_end}:t> your time)\n"
-                "Tap **Set My Availability** below to pick full days or custom/late time ranges right here."
-            ),
-            color=GOLD_COLOR,
-        )
+                "Tap **Set My Availability** below to choose full days or custom/late time ranges right here."
+            )
+            prefix = "Post-day DMs"
+        else:
+            title = f"Availability Reminder · {rng}"
+            desc = (
+                "Friendly reminder — we haven't received your availability for this week yet. "
+                "Please fill it out so management can finalize the lineups.\n\n"
+                f"**Club Hours:** 8:00–11:00 PM EST (<t:{t_start}:t>–<t:{t_end}:t> your time)\n"
+                "Tap **Set My Availability** below to select your days right here."
+            )
+            prefix = "Reminder DMs"
+
+        embed = discord.Embed(title=title, description=desc, color=GOLD_COLOR)
         if guild.icon:
             embed.set_author(name="NEXUS ROYALS FC", icon_url=guild.icon.url)
 
         sent_mentions: List[str] = []
         failed_mentions: List[str] = []
 
-        for member in missing_members:
+        for uid in missing_uids:
+            user = guild.get_member(uid) or self.bot.get_user(uid)
+            if user is None:
+                try:
+                    user = await self.bot.fetch_user(uid)
+                except Exception:
+                    failed_mentions.append(f"<@{uid}>")
+                    continue
+            if getattr(user, "bot", False):
+                continue
+
             view = discord.ui.View(timeout=None)
             view.add_item(
                 discord.ui.Button(
@@ -1056,16 +1214,17 @@ class AvailabilityCog(commands.Cog):
                     custom_id=f"nrfc_avail_dm:{wk}",
                 )
             )
-            view.add_item(discord.ui.Button(label="View Sheet", style=discord.ButtonStyle.link, url=jump_url))
+            view.add_item(discord.ui.Button(label="View Calendar", style=discord.ButtonStyle.link, url=jump_url))
             try:
-                await member.send(embed=embed, view=view)
-                sent_mentions.append(member.mention)
+                await user.send(embed=embed, view=view)
+                sent_mentions.append(f"<@{uid}>")
+                await asyncio.sleep(0.35)
             except Exception:
-                failed_mentions.append(member.mention)
+                failed_mentions.append(f"<@{uid}>")
 
         lines = []
         if sent_mentions:
-            lines.append(f"Reminder DMs sent (**{len(sent_mentions)}**): {', '.join(sent_mentions)}")
+            lines.append(f"{prefix} sent (**{len(sent_mentions)}**): {', '.join(sent_mentions)}")
         if failed_mentions:
             lines.append(f"Could not DM (DMs disabled): {', '.join(failed_mentions)}")
         return "\n".join(lines), sent_mentions, failed_mentions
@@ -1079,13 +1238,16 @@ class AvailabilityCog(commands.Cog):
             return
         week_key = custom_id.split(":", 1)[1]
         if week_key not in self.data["weeks"]:
-            await interaction.response.send_message("That availability sheet is no longer active.", ephemeral=True)
+            await interaction.response.send_message("That availability calendar is no longer active.", ephemeral=True)
             return
         await self.open_picker(interaction, week_key)
 
+    # --- Automation Loop: Sunday 12 PM Auto-Post (+ Immediate DM) & 48-Hour Follow-Up DM ---
     @tasks.loop(minutes=5)
     async def weekly_automation_loop(self) -> None:
         now = datetime.now(CLUB_TZ)
+        now_ts = int(time.time())
+
         guild_ids: Set[int] = {DEFAULT_GUILD_ID}
         for gid_str in self.data["config"].keys():
             try:
@@ -1093,6 +1255,7 @@ class AvailabilityCog(commands.Cog):
             except ValueError:
                 pass
 
+        # 1. Sunday at/after 12:00 PM EST: Auto-post upcoming Mon-Sun sheet & immediately DM the 20-player list
         if now.weekday() == 6 and now.hour >= 12:
             next_monday = (now + timedelta(days=1)).strftime("%Y-%m-%d")
             for gid in guild_ids:
@@ -1109,46 +1272,53 @@ class AvailabilityCog(commands.Cog):
                     except Exception:
                         continue
                 try:
-                    await self.post_week_sheet(gid, channel, next_monday)
+                    wk, _ = await self.post_week_sheet(gid, channel, next_monday)
                     self.data["auto_posted"][str(gid)] = next_monday
                     self.save_data()
-                    print(f"[Schedule] Auto-posted week {next_monday} in guild {gid}", flush=True)
+                    guild = self.bot.get_guild(gid)
+                    if guild:
+                        _, sent, _ = await self.send_availability_dms(guild, week_key=wk, mode="initial")
+                        print(f"[Availability] Auto-posted {next_monday} and DM'd {len(sent)} players in {guild.name}", flush=True)
                 except Exception as e:
-                    print(f"[Schedule] Auto-post failed for guild {gid}: {e}", flush=True)
+                    print(f"[Availability] Auto-post failed for guild {gid}: {e}", flush=True)
 
-        if now.weekday() == 0 and now.hour >= 12:
-            this_monday = now.strftime("%Y-%m-%d")
-            for gid in guild_ids:
-                if self.data["auto_reminded"].get(str(gid)) == this_monday:
-                    continue
-                guild = self.bot.get_guild(gid)
-                if not guild:
-                    continue
-                cfg = self.get_guild_cfg(gid)
-                if not cfg.get("remind_role_id"):
-                    continue
-                wk = f"{gid}:{this_monday}"
-                if wk not in self.data["weeks"]:
-                    continue
-                try:
-                    _, sent, _ = await self.send_non_responder_dms(guild, week_key=wk)
-                    self.data["auto_reminded"][str(gid)] = this_monday
-                    self.save_data()
-                    print(f"[Schedule] Monday auto-remind sent {len(sent)} DMs in {guild.name}", flush=True)
-                except Exception as e:
-                    print(f"[Schedule] Monday auto-remind failed in {guild.name}: {e}", flush=True)
+        # 2. 48-Hour (2-Day) Non-Responder Follow-Up DM for any active posted week
+        changed = False
+        for wk, info in list(self.data["weeks"].items()):
+            if info.get("reminded_2d"):
+                continue
+            posted_at = int(info.get("posted_at") or info.get("created_at") or 0)
+            if not posted_at:
+                continue
+            # Fire once 48 hours have elapsed since posting, as long as week is still current (< 7 days old)
+            elapsed = now_ts - posted_at
+            if 48 * 3600 <= elapsed <= 6 * 86400:
+                guild = self.bot.get_guild(int(info["guild_id"]))
+                if guild:
+                    try:
+                        _, sent, _ = await self.send_availability_dms(guild, week_key=wk, mode="reminder")
+                        info["reminded_2d"] = True
+                        changed = True
+                        print(f"[Availability] 2-day follow-up sent {len(sent)} DMs for {wk} in {guild.name}", flush=True)
+                    except Exception as e:
+                        print(f"[Availability] 2-day follow-up failed for {wk}: {e}", flush=True)
 
+        # 3. Prune weeks older than 28 days
         cutoff = (now - timedelta(days=28)).strftime("%Y-%m-%d")
         old_keys = [wk for wk, info in self.data["weeks"].items() if info.get("week_start", "") < cutoff]
         if old_keys:
             for wk in old_keys:
                 self.data["weeks"].pop(wk, None)
+            changed = True
+
+        if changed:
             self.save_data()
 
     @weekly_automation_loop.before_loop
     async def before_auto_loop(self) -> None:
         await self.bot.wait_until_ready()
 
+    # --- Reusable Action Methods (for both /availability commands & /nrfc Dashboard) ---
     async def open_test_preview(self, interaction: discord.Interaction) -> None:
         if not isinstance(interaction.user, discord.Member):
             await interaction.response.send_message("Run this inside a server channel.", ephemeral=True)
@@ -1167,7 +1337,7 @@ class AvailabilityCog(commands.Cog):
         week_key = self.latest_week_key(interaction.guild_id)
         if not week_key:
             await interaction.response.send_message(
-                "No live weekly availability sheet posted yet. Run `/schedule test` to preview or `/schedule create` to post.",
+                "No live weekly availability calendar posted yet. Run `/availability test` to preview or `/availability create` to post.",
                 ephemeral=True,
             )
             return
@@ -1191,15 +1361,22 @@ class AvailabilityCog(commands.Cog):
         view = QuickGlanceDayView(self, week_key, target_iso, interaction.guild)
         await interaction.response.send_message(embed=view.build_embed(), view=view, ephemeral=True)
 
+    async def open_reminder_list_manager(self, interaction: discord.Interaction) -> None:
+        if not interaction.guild:
+            await interaction.response.send_message("Run this inside the server.", ephemeral=True)
+            return
+        view = ReminderListManagerView(self, interaction.guild)
+        await interaction.response.send_message(embed=view.build_embed(), view=view, ephemeral=True)
+
     async def build_status_text(self, guild: discord.Guild) -> str:
         cfg = self.get_guild_cfg(guild.id)
         cid = cfg.get("channel_id")
-        rid = cfg.get("remind_role_id")
+        target_uids = self.get_remind_user_ids(guild.id)
         week_key = self.latest_week_key(guild.id)
 
         lines = [
-            f"**Auto-Post:** Every Sunday 12:00 PM EST → {f'<#{cid}>' if cid else 'Not set'}",
-            f"**Auto-Remind:** Every Monday 12:00 PM EST → {f'<@&{rid}>' if rid else 'Disabled (run `/schedule role`)'}",
+            f"**Auto-Post:** Every Sunday 12:00 PM EST → {f'<#{cid}>' if cid else 'Not set'} *(DMs list immediately)*",
+            f"**Auto-Follow-Up:** 2 days (48h) after posting → non-responders from your **{len(target_uids)}**-player list",
         ]
 
         if week_key:
@@ -1209,27 +1386,23 @@ class AvailabilityCog(commands.Cog):
                 int(uid) for uid, r in responses.items()
                 if r.get("unavailable") or r.get("days") or r.get("late_days")
             }
-            lines.append(f"**Active Week:** {format_week_range(week['week_start'])} (`{len(responded_uids)}` responded)")
-            if rid:
-                role = guild.get_role(int(rid))
-                if role:
-                    if self.bot.intents.members and not guild.chunked:
-                        try:
-                            await guild.chunk(cache=True)
-                        except Exception:
-                            pass
-                    missing = [m.mention for m in role.members if not m.bot and m.id not in responded_uids]
-                    lines.append(f"**Waiting On ({len(missing)}):** {', '.join(missing) if missing else 'Everyone responded!'}")
+            posted_at = int(week.get("posted_at") or week.get("created_at") or 0)
+            followup_ts = posted_at + 48 * 3600 if posted_at else 0
+            followup_status = "Sent" if week.get("reminded_2d") else (f"Scheduled <t:{followup_ts}:R>" if followup_ts else "Pending")
+
+            lines.append(f"**Active Week:** {format_week_range(week['week_start'])} (`{len(responded_uids)}` responded · 2-day reminder: {followup_status})")
+            missing = [f"<@{uid}>" for uid in target_uids if uid not in responded_uids]
+            lines.append(f"**Waiting On ({len(missing)}):** {', '.join(missing) if missing else 'Everyone responded!'}")
         else:
-            lines.append("**Active Week:** None yet (run `/schedule create`)")
+            lines.append("**Active Week:** None yet (run `/availability create`)")
         return "\n".join(lines)
 
-    # --- Slash Commands: /schedule ... ---
-    @schedule_group.command(name="test", description="Preview the weekly calendar & time-range dropdown privately")
-    async def schedule_test(self, interaction: discord.Interaction):
+    # --- Slash Commands: /availability ... ---
+    @avail_group.command(name="test", description="Preview the weekly availability card & time-range dropdown privately")
+    async def avail_test(self, interaction: discord.Interaction):
         await self.open_test_preview(interaction)
 
-    @schedule_group.command(name="check", description="Private quick-glance of available players (+ exact time ranges)")
+    @avail_group.command(name="check", description="Private quick-glance of available players (+ Build Lineup shortcut)")
     @app_commands.describe(day="Pick a day to inspect (defaults to Today in EST)")
     @app_commands.choices(
         day=[
@@ -1244,13 +1417,13 @@ class AvailabilityCog(commands.Cog):
             app_commands.Choice(name="Sunday", value="6"),
         ]
     )
-    async def schedule_check(self, interaction: discord.Interaction, day: app_commands.Choice[str] = None):
+    async def avail_check(self, interaction: discord.Interaction, day: app_commands.Choice[str] = None):
         await self.open_quick_glance(interaction, day.value if day else "today")
 
-    @schedule_group.command(name="create", description="Post a live weekly availability sheet now")
+    @avail_group.command(name="create", description="Post a live weekly availability sheet now & DM your player list")
     @app_commands.describe(
         week="Which Monday–Sunday week to post",
-        channel="Channel to post in (defaults to #teamsheet-rsvp)",
+        channel="Channel to post in (defaults to #weekly-availability)",
     )
     @app_commands.choices(
         week=[
@@ -1258,7 +1431,7 @@ class AvailabilityCog(commands.Cog):
             app_commands.Choice(name="Next Week (Mon–Sun)", value="next"),
         ]
     )
-    async def schedule_create(
+    async def avail_create(
         self,
         interaction: discord.Interaction,
         week: app_commands.Choice[str] = None,
@@ -1278,38 +1451,27 @@ class AvailabilityCog(commands.Cog):
         cfg["channel_id"] = target_channel.id
         self.save_data()
 
-        _, msg = await self.post_week_sheet(interaction.guild_id, target_channel, week_start_str)
+        wk, msg = await self.post_week_sheet(interaction.guild_id, target_channel, week_start_str)
+        dm_report, _, _ = await self.send_availability_dms(interaction.guild, week_key=wk, mode="initial")
         await interaction.followup.send(
-            f"Posted **Weekly Availability ({format_week_range(week_start_str)})** in {target_channel.mention}.\n{msg.jump_url}",
+            f"Posted **Weekly Availability ({format_week_range(week_start_str)})** in {target_channel.mention}.\n"
+            f"{msg.jump_url}\n\n{dm_report}\n"
+            "*(Non-responders will automatically receive a follow-up DM in 2 days.)*",
             ephemeral=True,
         )
 
-    @schedule_group.command(name="role", description="Set the role used for non-responder availability reminder DMs")
-    @app_commands.describe(role="Role whose members receive availability reminders if they haven't responded")
-    async def schedule_role(self, interaction: discord.Interaction, role: discord.Role):
-        cfg = self.get_guild_cfg(interaction.guild_id)
-        cfg["remind_role_id"] = role.id
-        self.save_data()
+    @avail_group.command(name="list", description="View or edit the exact players who receive availability DMs")
+    async def avail_list(self, interaction: discord.Interaction):
+        await self.open_reminder_list_manager(interaction)
 
-        if self.bot.intents.members and not interaction.guild.chunked:
-            try:
-                await interaction.guild.chunk(cache=True)
-            except Exception:
-                pass
-        count = sum(1 for m in role.members if not m.bot)
-        await interaction.response.send_message(
-            f"Saved {role.mention} (**{count}** members) for manual & Monday 12 PM EST non-responder DMs.",
-            ephemeral=True,
-        )
-
-    @schedule_group.command(name="remind", description="DM only players in the configured role who haven't submitted yet")
-    async def schedule_remind(self, interaction: discord.Interaction):
+    @avail_group.command(name="remind", description="DM only players on your list who haven't submitted availability yet")
+    async def avail_remind(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
-        report, _, _ = await self.send_non_responder_dms(interaction.guild)
+        report, _, _ = await self.send_availability_dms(interaction.guild, mode="reminder")
         await interaction.followup.send(report, ephemeral=True)
 
-    @schedule_group.command(name="status", description="Check auto-post channel, Monday auto-remind role, and non-responders")
-    async def schedule_status(self, interaction: discord.Interaction):
+    @avail_group.command(name="status", description="Check auto-post schedule, 2-day reminder countdown, and non-responders")
+    async def avail_status(self, interaction: discord.Interaction):
         txt = await self.build_status_text(interaction.guild)
         await interaction.response.send_message(txt, ephemeral=True)
 

@@ -159,20 +159,20 @@ class NRFCStaffDashboardView(discord.ui.View):
             return
         await cog.trigger_latest_reminder(interaction)
 
-    # --- Row 1: Weekly Schedule Primary (2 wide buttons for mobile) ---
+    # --- Row 1: Weekly Availability Primary (3 buttons) ---
     @discord.ui.button(label="Quick Glance", style=discord.ButtonStyle.primary, row=1)
     async def btn_quick_glance(self, interaction: discord.Interaction, button: discord.ui.Button):
         cog = self.bot.get_cog("AvailabilityCog")
         if not cog:
-            await interaction.response.send_message("Schedule module not loaded.", ephemeral=True)
+            await interaction.response.send_message("Availability module not loaded.", ephemeral=True)
             return
         await cog.open_quick_glance(interaction, "today")
 
-    @discord.ui.button(label="Post This Week", style=discord.ButtonStyle.success, row=1)
+    @discord.ui.button(label="Post Week", style=discord.ButtonStyle.success, row=1)
     async def btn_post_week(self, interaction: discord.Interaction, button: discord.ui.Button):
         cog = self.bot.get_cog("AvailabilityCog")
         if not cog:
-            await interaction.response.send_message("Schedule module not loaded.", ephemeral=True)
+            await interaction.response.send_message("Availability module not loaded.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
         week_start_str = get_week_monday(next_week=False).strftime("%Y-%m-%d")
@@ -180,37 +180,48 @@ class NRFCStaffDashboardView(discord.ui.View):
         target_ch = interaction.guild.get_channel(int(cfg["channel_id"])) if cfg.get("channel_id") else interaction.channel
         if target_ch is None:
             target_ch = interaction.channel
-        _, msg = await cog.post_week_sheet(interaction.guild_id, target_ch, week_start_str)
+        wk, msg = await cog.post_week_sheet(interaction.guild_id, target_ch, week_start_str)
+        dm_report, _, _ = await cog.send_availability_dms(interaction.guild, week_key=wk, mode="initial")
         await interaction.followup.send(
-            f"Posted **Weekly Availability ({format_week_range(week_start_str)})** in {target_ch.mention}.\n{msg.jump_url}",
+            f"Posted **Weekly Availability ({format_week_range(week_start_str)})** in {target_ch.mention}.\n"
+            f"{msg.jump_url}\n\n{dm_report}\n"
+            "*(Non-responders will automatically receive a follow-up DM in 2 days.)*",
             ephemeral=True,
         )
 
-    # --- Row 2: Weekly Schedule Actions (2 wide buttons for mobile) ---
+    @discord.ui.button(label="DM List", style=discord.ButtonStyle.secondary, row=1)
+    async def btn_dm_list(self, interaction: discord.Interaction, button: discord.ui.Button):
+        cog = self.bot.get_cog("AvailabilityCog")
+        if not cog:
+            await interaction.response.send_message("Availability module not loaded.", ephemeral=True)
+            return
+        await cog.open_reminder_list_manager(interaction)
+
+    # --- Row 2: Weekly Availability Actions (2 wide buttons) ---
     @discord.ui.button(label="Remind Missing", style=discord.ButtonStyle.secondary, row=2)
     async def btn_remind_missing(self, interaction: discord.Interaction, button: discord.ui.Button):
         cog = self.bot.get_cog("AvailabilityCog")
         if not cog:
-            await interaction.response.send_message("Schedule module not loaded.", ephemeral=True)
+            await interaction.response.send_message("Availability module not loaded.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
-        report, _, _ = await cog.send_non_responder_dms(interaction.guild)
+        report, _, _ = await cog.send_availability_dms(interaction.guild, mode="reminder")
         await interaction.followup.send(report, ephemeral=True)
 
     @discord.ui.button(label="Preview Card", style=discord.ButtonStyle.secondary, row=2)
     async def btn_preview_cal(self, interaction: discord.Interaction, button: discord.ui.Button):
         cog = self.bot.get_cog("AvailabilityCog")
         if not cog:
-            await interaction.response.send_message("Schedule module not loaded.", ephemeral=True)
+            await interaction.response.send_message("Availability module not loaded.", ephemeral=True)
             return
         await cog.open_test_preview(interaction)
 
     # --- Row 3: Club Status & Moderation (3 buttons) ---
-    @discord.ui.button(label="Schedule Status", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="Club Status", style=discord.ButtonStyle.secondary, row=3)
     async def btn_sched_status(self, interaction: discord.Interaction, button: discord.ui.Button):
         cog = self.bot.get_cog("AvailabilityCog")
         if not cog:
-            await interaction.response.send_message("Schedule module not loaded.", ephemeral=True)
+            await interaction.response.send_message("Availability module not loaded.", ephemeral=True)
             return
         txt = await cog.build_status_text(interaction.guild)
         auto_txt = check_auto_channels_status(interaction.guild)
@@ -277,9 +288,9 @@ class DashboardCog(commands.Cog):
             title="Nexus Royals FC · Staff Hub",
             description=(
                 "**Lineups** — Create a sheet, edit the latest, or send reminders.\n"
-                "**Schedule** — Check today's availability, post the week, DM non-responders, or preview.\n"
-                "**Club & Mod** — Check status, staff roles, clear messages, or preview welcome & leave alerts.\n\n"
-                "*Direct commands: `/lineup` · `/schedule` · `/club` · `/clear`*"
+                "**Availability** — Check today's players, post the week (auto-DMs list), edit the DM list, remind missing, or preview.\n"
+                "**Club & Mod** — View status, staff roles, clear messages, or preview welcome & leave alerts.\n\n"
+                "*Direct commands: `/lineup` · `/availability` · `/club` · `/clear`*"
             ),
             color=GOLD_COLOR,
         )

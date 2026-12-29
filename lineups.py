@@ -798,19 +798,6 @@ class LineupsCog(commands.Cog):
 
     async def cog_load(self) -> None:
         await ensure_fonts()
-        for guild in self.bot.guilds:
-            try:
-                self.bot.tree.copy_global_to(guild=guild)
-                synced = await self.bot.tree.sync(guild=guild)
-                print(f"[Lineups] Synced {len(synced)} commands to {guild.name}", flush=True)
-            except Exception as e:
-                print(f"[Lineups] Guild sync failed for {guild.name}: {e}", flush=True)
-        try:
-            self.bot.tree.clear_commands(guild=None)
-            await self.bot.tree.sync()
-            print("[Lineups] Cleared stale global commands", flush=True)
-        except Exception as e:
-            print(f"[Lineups] Global clear failed: {e}", flush=True)
 
     def cog_unload(self) -> None:
         self.reminder_loop.cancel()
@@ -1514,3 +1501,11 @@ class LineupsCog(commands.Cog):
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(LineupsCog(bot))
+    for guild in bot.guilds:
+        try:
+            bot.tree.copy_global_to(guild=guild)
+            synced = await bot.tree.sync(guild=guild)
+            names = [c.name for c in synced]
+            print(f"[Lineups] Synced {len(synced)} commands to {guild.name}: {names}", flush=True)
+        except Exception as e:
+            print(f"[Lineups] Guild sync failed for {guild.name}: {e}", flush=True)

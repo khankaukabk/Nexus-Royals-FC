@@ -20,6 +20,9 @@ async def on_ready():
     if not getattr(bot, "_lineups_loaded", False):
         bot._lineups_loaded = True
         await bot.load_extension("lineups")
+    if not getattr(bot, "_welcome_loaded", False):
+        bot._welcome_loaded = True
+        await bot.load_extension("welcome")
     print(f"Logged in as {bot.user} — FC 27 Club Bot is online!")
 
 # 1. BUILD THE FULL SERVER LAYOUT

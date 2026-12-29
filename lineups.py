@@ -5,7 +5,7 @@ import time
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -20,6 +20,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 # ==============================================================================
 
 DATA_FILE = Path("lineups_data.json")
+STAFF_FILE = Path("lineups_staff.json")
 FONTS_DIR = Path(".fonts")
 CLUB_TZ = ZoneInfo("America/New_York")
 
@@ -319,7 +320,6 @@ def render_pitch_sync(
     slots: Dict[str, dict],
     avatars: Dict[int, Optional[bytes]],
 ) -> bytes:
-    # 1260x1240 fills mobile screens edge-to-edge while keeping full 550px standalone PC width
     W, H = 1260, 1240
     MARGIN = 12
 
@@ -449,7 +449,6 @@ def render_pitch_sync(
         sb = draw.textbbox((0, 0), sub_label, font=f_pos)
         pill_w = min(220, max(max(nb[2] - nb[0], sb[2] - sb[0]) + 28, 128))
         pill_h = 58
-        # Clamp nameplate inside touchline so wide wing names never touch the border
         px = max(MARGIN + 10, min(W - MARGIN - 10 - pill_w, cx_p - pill_w // 2))
         pill_cx = px + pill_w // 2
         py = cy_p + AVATAR_SIZE // 2 + 6
@@ -528,6 +527,20 @@ def build_dm_action_view(
             )
         )
     return view
+
+
+def format_dm_report(sent_entries: List[Tuple[str, int]], failed_uids: List[int], prefix: str = "Check-in DMs") -> str:
+    lines: List[str] = []
+    if sent_entries:
+        formatted = ", ".join(
+            f"**{pos}** <@{uid}>" if pos != "SUB" else f"<@{uid}> (Sub)"
+            for pos, uid in sent_entries
+        )
+        lines.append(f"{prefix} sent (**{len(sent_entries)}**): {formatted}")
+    if failed_uids:
+        failed_txt = ", ".join(f"<@{uid}>" for uid in failed_uids)
+        lines.append(f"Could not DM (DMs disabled): {failed_txt}")
+    return "\n".join(lines)
 
 
 # ==============================================================================
@@ -666,6 +679,7 @@ class LineupBuilderView(discord.ui.View):
 
     async def _on_assign_user(self, interaction: discord.Interaction):
         await interaction.response.defer()
+        assigned_pos = self.selected_pos
         uid = int(interaction.data["values"][0])
         member = interaction.guild.get_member(uid) or await self.cog.bot.fetch_user(uid)
         display_name = member.display_name if isinstance(member, discord.Member) else member.name
@@ -674,7 +688,7 @@ class LineupBuilderView(discord.ui.View):
         notified = data.setdefault("notified_uids", [])
         is_live = bool(data.get("messages"))
 
-        prev_slot = data["slots"].get(self.selected_pos)
+        prev_slot = data["slots"].get(assigned_pos)
         replaced_uid = None
         replaced_status = "pending"
         if prev_slot and int(prev_slot["user_id"]) != uid:
@@ -690,7 +704,7 @@ class LineupBuilderView(discord.ui.View):
         if uid in data["sub_in"]:
             data["sub_in"].remove(uid)
 
-        data["slots"][self.selected_pos] = {
+        data["slots"][assigned_pos] = {
             "user_id": uid,
             "name": display_name,
             "status": existing_status,
@@ -700,16 +714,30 @@ class LineupBuilderView(discord.ui.View):
         await self.cog.refresh_all_channel_messages(self.lineup_id)
         await self._refresh_builder(interaction, regenerate_img=True)
 
-        if is_live and replaced_uid and replaced_uid in notified:
-            self.cog.schedule_removal_dm(self.lineup_id, replaced_uid, self.selected_pos, replaced_status)
+        notes: List[str] = []
 
         if is_live and uid not in notified:
-            _, failed = await self.cog.send_squad_dms(self.lineup_id, mode="callup", only_unnotified=True)
-            if failed:
-                await interaction.followup.send(
-                    f"Could not DM <@{uid}> (their Discord DMs are disabled).",
-                    ephemeral=True,
-                )
+            sent_entries, failed_uids = await self.cog.send_squad_dms(
+                self.lineup_id,
+                mode="callup",
+                only_unnotified=True,
+            )
+            dm_txt = format_dm_report(sent_entries, failed_uids, prefix="Call-up DM")
+            if dm_txt:
+                notes.append(dm_txt)
+
+        if is_live and replaced_uid and replaced_uid in notified:
+            self.cog.schedule_removal_dms(
+                self.lineup_id,
+                [(replaced_uid, assigned_pos, replaced_status)],
+                interaction=interaction,
+            )
+            notes.append(
+                f"Rotation update DM queued for <@{replaced_uid}> (`{assigned_pos}`) in 20s *(cancels automatically if reassigned)*."
+            )
+
+        if notes:
+            await interaction.followup.send("\n".join(notes), ephemeral=True)
 
     async def _on_load_last_xi(self, interaction: discord.Interaction):
         await interaction.response.defer()
@@ -727,20 +755,30 @@ class LineupBuilderView(discord.ui.View):
         channel_ids = [int(cid) for cid in interaction.data["values"]]
         posted_now, skipped = await self.cog.post_to_channels(self.lineup_id, channel_ids)
 
-        sent, failed = await self.cog.send_squad_dms(self.lineup_id, mode="callup", only_unnotified=True)
+        sent_entries, failed_uids = await self.cog.send_squad_dms(
+            self.lineup_id,
+            mode="callup",
+            only_unnotified=True,
+        )
         await self._refresh_builder(interaction, regenerate_img=True)
 
-        notes = []
+        notes: List[str] = []
         if posted_now:
-            notes.append("Posted to: " + ", ".join(f"<#{cid}>" for cid in posted_now))
+            notes.append("Posted team sheet to: " + ", ".join(f"<#{cid}>" for cid in posted_now))
         if skipped:
             notes.append("Already posted / skipped: " + ", ".join(f"<#{cid}>" for cid in skipped))
-        if sent > 0:
-            notes.append(f"Sent check-in DMs to **{sent}** starter(s).")
-        if failed:
-            notes.append("Could not DM (DMs disabled): " + ", ".join(f"<@{uid}>" for uid in failed))
-        if notes:
-            await interaction.followup.send("\n".join(notes), ephemeral=True)
+
+        dm_txt = format_dm_report(sent_entries, failed_uids, prefix="Check-in DMs")
+        if dm_txt:
+            notes.append(dm_txt)
+        else:
+            assigned_count = len(self.cog.lineups[self.lineup_id]["slots"])
+            if assigned_count == 0:
+                notes.append("No player DMs sent yet (no starters assigned).")
+            else:
+                notes.append("No new player DMs sent (all assigned starters were already notified).")
+
+        await interaction.followup.send("\n".join(notes), ephemeral=True)
 
     async def _on_post_here(self, interaction: discord.Interaction):
         await interaction.response.defer()
@@ -748,24 +786,36 @@ class LineupBuilderView(discord.ui.View):
             return
         posted_now, _ = await self.cog.post_to_channels(self.lineup_id, [interaction.channel_id])
 
-        sent, failed = await self.cog.send_squad_dms(self.lineup_id, mode="callup", only_unnotified=True)
+        sent_entries, failed_uids = await self.cog.send_squad_dms(
+            self.lineup_id,
+            mode="callup",
+            only_unnotified=True,
+        )
         await self._refresh_builder(interaction, regenerate_img=True)
 
-        notes = []
+        notes: List[str] = []
         if posted_now:
             notes.append(f"Posted team sheet in <#{interaction.channel_id}>.")
         else:
-            notes.append("Updated existing team sheet in this channel.")
-        if sent > 0:
-            notes.append(f"Sent check-in DMs to **{sent}** starter(s).")
-        if failed:
-            notes.append("Could not DM (DMs disabled): " + ", ".join(f"<@{uid}>" for uid in failed))
+            notes.append(f"Updated existing team sheet in <#{interaction.channel_id}>.")
+
+        dm_txt = format_dm_report(sent_entries, failed_uids, prefix="Check-in DMs")
+        if dm_txt:
+            notes.append(dm_txt)
+        else:
+            assigned_count = len(self.cog.lineups[self.lineup_id]["slots"])
+            if assigned_count == 0:
+                notes.append("No player DMs sent yet (no starters assigned).")
+            else:
+                notes.append("No new player DMs sent (all assigned starters were already notified).")
+
         await interaction.followup.send("\n".join(notes), ephemeral=True)
 
     async def _on_remove(self, interaction: discord.Interaction):
         await interaction.response.defer()
+        cleared_pos = self.selected_pos
         data = self.cog.lineups[self.lineup_id]
-        removed = data["slots"].pop(self.selected_pos, None)
+        removed = data["slots"].pop(cleared_pos, None)
         self.cog.save_data()
         await self.cog.refresh_all_channel_messages(self.lineup_id)
         await self._refresh_builder(interaction, regenerate_img=True)
@@ -773,11 +823,14 @@ class LineupBuilderView(discord.ui.View):
         if removed and data.get("messages"):
             ruid = int(removed["user_id"])
             if ruid in data.get("notified_uids", []):
-                self.cog.schedule_removal_dm(
+                self.cog.schedule_removal_dms(
                     self.lineup_id,
-                    ruid,
-                    self.selected_pos,
-                    removed.get("status", "pending"),
+                    [(ruid, cleared_pos, removed.get("status", "pending"))],
+                    interaction=interaction,
+                )
+                await interaction.followup.send(
+                    f"Cleared **{cleared_pos}**. Rotation update DM queued for <@{ruid}> in 20s *(cancels if reassigned)*.",
+                    ephemeral=True,
                 )
 
     async def _on_clear_all(self, interaction: discord.Interaction):
@@ -794,28 +847,33 @@ class LineupBuilderView(discord.ui.View):
         await self._refresh_builder(interaction, regenerate_img=True)
 
         if is_live:
-            for pos, slot in old_slots.items():
-                if slot and int(slot["user_id"]) in notified:
-                    self.cog.schedule_removal_dm(
-                        self.lineup_id,
-                        int(slot["user_id"]),
-                        pos,
-                        slot.get("status", "pending"),
-                    )
+            to_notify = [
+                (int(slot["user_id"]), pos, slot.get("status", "pending"))
+                for pos, slot in old_slots.items()
+                if slot and int(slot["user_id"]) in notified
+            ]
+            if to_notify:
+                self.cog.schedule_removal_dms(self.lineup_id, to_notify, interaction=interaction)
+                await interaction.followup.send(
+                    f"Cleared Starting XI. Rotation update DMs queued for **{len(to_notify)}** player(s) in 20s.",
+                    ephemeral=True,
+                )
 
     async def _on_edit_details(self, interaction: discord.Interaction):
         await self.cog.open_details_modal(interaction, lineup_id=self.lineup_id)
 
     async def _on_dm_squad(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
-        sent, failed = await self.cog.send_squad_dms(self.lineup_id, mode="callup", only_unnotified=False)
-        total = sent + len(failed)
+        sent_entries, failed_uids = await self.cog.send_squad_dms(
+            self.lineup_id,
+            mode="callup",
+            only_unnotified=False,
+        )
+        total = len(sent_entries) + len(failed_uids)
         if total == 0:
             await interaction.followup.send("Assign at least one player before sending squad DMs.", ephemeral=True)
             return
-        report = f"Squad call-up DMs sent: **{sent}/{total}**."
-        if failed:
-            report += "\nCould not DM (DMs disabled): " + ", ".join(f"<@{uid}>" for uid in failed)
+        report = format_dm_report(sent_entries, failed_uids, prefix="Squad call-up DMs")
         await interaction.followup.send(report, ephemeral=True)
 
     async def _on_done(self, interaction: discord.Interaction):
@@ -828,7 +886,7 @@ class LineupBuilderView(discord.ui.View):
 
 
 # ==============================================================================
-# MAIN LINEUPS COG (/create lineup, /edit lineup, /remind lineup)
+# MAIN LINEUPS COG (/create lineup, /edit lineup, /remind lineup, /staff ...)
 # ==============================================================================
 
 class LineupsCog(commands.Cog):
@@ -847,12 +905,19 @@ class LineupsCog(commands.Cog):
         description="Send Nexus Royals FC lineup reminders",
         default_permissions=discord.Permissions(manage_messages=True),
     )
+    staff_group = app_commands.Group(
+        name="staff",
+        description="Configure Admin & Management roles for lineup alerts and warnings",
+        default_permissions=discord.Permissions(manage_messages=True),
+    )
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.lineups: Dict[str, dict] = {}
+        self.staff_config: Dict[str, dict] = {}
         self._avatar_cache: Dict[str, bytes] = {}
         self.load_data()
+        self.load_staff_config()
 
         self.bot.add_view(LineupPublicView(self))
 
@@ -882,6 +947,44 @@ class LineupsCog(commands.Cog):
 
     def save_data(self) -> None:
         DATA_FILE.write_text(json.dumps(self.lineups, indent=2), encoding="utf-8")
+
+    def load_staff_config(self) -> None:
+        if STAFF_FILE.exists():
+            try:
+                self.staff_config = json.loads(STAFF_FILE.read_text(encoding="utf-8"))
+            except Exception:
+                self.staff_config = {}
+
+    def save_staff_config(self) -> None:
+        STAFF_FILE.write_text(json.dumps(self.staff_config, indent=2), encoding="utf-8")
+
+    def get_guild_staff_roles(self, guild_id: int) -> List[int]:
+        gcfg = self.staff_config.get(str(guild_id), {})
+        return [int(r) for r in gcfg.get("role_ids", [])]
+
+    async def resolve_staff_recipient_ids(self, data: dict, exclude_uid: Optional[int] = None) -> Set[int]:
+        recipients: Set[int] = set()
+        creator_id = data.get("creator_id")
+        if creator_id:
+            recipients.add(int(creator_id))
+
+        guild = self.bot.get_guild(int(data["guild_id"]))
+        if guild:
+            if self.bot.intents.members and not guild.chunked:
+                try:
+                    await guild.chunk(cache=True)
+                except Exception:
+                    pass
+            for rid in self.get_guild_staff_roles(guild.id):
+                role = guild.get_role(rid)
+                if role:
+                    for member in role.members:
+                        if not member.bot:
+                            recipients.add(member.id)
+
+        if exclude_uid and exclude_uid in recipients:
+            recipients.discard(exclude_uid)
+        return recipients
 
     # --- Native Modal Form ---
     async def open_details_modal(self, interaction: discord.Interaction, lineup_id: Optional[str] = None) -> None:
@@ -1099,85 +1202,108 @@ class LineupsCog(commands.Cog):
             return in_guild[0][1]
         return None
 
-    # --- 20s-Buffered Rotated-Out DM (Avoids misfiring on quick position swaps) ---
-    def schedule_removal_dm(self, lineup_id: str, uid: int, old_pos: str, prev_status: str) -> None:
+    # --- 20s-Buffered Rotated-Out DMs + Private Hidden Confirmation on Delivery ---
+    def schedule_removal_dms(
+        self,
+        lineup_id: str,
+        removed_entries: List[Tuple[int, str, str]],
+        interaction: Optional[discord.Interaction] = None,
+    ) -> None:
         async def _delayed():
             await asyncio.sleep(20)
             data = self.lineups.get(lineup_id)
             if not data or not data.get("messages"):
                 return
-            still_in_xi = any(s and int(s["user_id"]) == uid for s in data["slots"].values())
-            if still_in_xi:
-                return
 
             notified = data.get("notified_uids", [])
-            if uid in notified:
-                notified.remove(uid)
+            sent_list: List[Tuple[str, int]] = []
+            failed_list: List[int] = []
+            changed = False
+
+            for uid, old_pos, prev_status in removed_entries:
+                still_in_xi = any(s and int(s["user_id"]) == uid for s in data["slots"].values())
+                if still_in_xi:
+                    continue
+
+                if uid in notified:
+                    notified.remove(uid)
+                    changed = True
+
+                try:
+                    user = self.bot.get_user(uid) or await self.bot.fetch_user(uid)
+                    title = data["title"]
+                    ts = data["kickoff_ts"]
+                    if prev_status == "sub_out":
+                        embed = discord.Embed(
+                            title=f"{title} · Sub Out Covered",
+                            description=(
+                                f"Your Sub Out request at **`{old_pos}`** (<t:{ts}:F>) has been covered.\n"
+                                "Thanks for letting management know in advance."
+                            ),
+                            color=0x22CC62,
+                        )
+                    else:
+                        embed = discord.Embed(
+                            title=f"{title} · Lineup Update",
+                            description=(
+                                f"You have been rotated out of the Starting XI (previously **`{old_pos}`**) for <t:{ts}:F>.\n\n"
+                                "Please stay available on the bench if you can, or reach out to coach/management if you have any questions."
+                            ),
+                            color=0xD4AF37,
+                        )
+                    jump_url = self.get_primary_jump_url(data)
+                    view = build_dm_action_view(lineup_id, jump_url, include_actions=False)
+                    await user.send(embed=embed, view=view)
+                    sent_list.append((old_pos, uid))
+                except Exception:
+                    failed_list.append(uid)
+
+            if changed:
                 self.save_data()
 
-            try:
-                user = self.bot.get_user(uid) or await self.bot.fetch_user(uid)
-                title = data["title"]
-                ts = data["kickoff_ts"]
-                if prev_status == "sub_out":
-                    embed = discord.Embed(
-                        title=f"{title} · Sub Out Covered",
-                        description=(
-                            f"Your Sub Out request at **`{old_pos}`** (<t:{ts}:F>) has been covered.\n"
-                            "Thanks for letting management know in advance."
-                        ),
-                        color=0x22CC62,
-                    )
-                else:
-                    embed = discord.Embed(
-                        title=f"{title} · Lineup Update",
-                        description=(
-                            f"You have been rotated out of the Starting XI (previously **`{old_pos}`**) for <t:{ts}:F>.\n\n"
-                            "Please stay available on the bench if you can, or reach out to coach/management if you have any questions."
-                        ),
-                        color=0xD4AF37,
-                    )
-                jump_url = self.get_primary_jump_url(data)
-                view = build_dm_action_view(lineup_id, jump_url, include_actions=False)
-                await user.send(embed=embed, view=view)
-            except Exception:
-                pass
+            if interaction and (sent_list or failed_list):
+                try:
+                    report = format_dm_report(sent_list, failed_list, prefix="Rotation update DM")
+                    await interaction.followup.send(report, ephemeral=True)
+                except Exception:
+                    pass
 
         asyncio.create_task(_delayed())
 
-    # --- Management Alerts (Instant Sub Out Alert & 1-Hour No-Show Warning) ---
-    async def notify_manager_sub_out(self, lineup_id: str, player_uid: int, pos: str) -> None:
+    # --- Role-Based Staff Alerts (Instant Sub Out Alert & 1-Hour No-Show Warning) ---
+    async def notify_staff_sub_out(self, lineup_id: str, player_uid: int, pos: str) -> None:
         data = self.lineups.get(lineup_id)
         if not data:
             return
-        creator_id = data.get("creator_id")
-        if not creator_id or int(creator_id) == player_uid:
+        recipient_ids = await self.resolve_staff_recipient_ids(data, exclude_uid=player_uid)
+        if not recipient_ids:
             return
-        try:
-            manager = self.bot.get_user(int(creator_id)) or await self.bot.fetch_user(int(creator_id))
-            sub_in_ids = data.get("sub_in", [])
-            subs_txt = ", ".join(f"<@{u}>" for u in sub_in_ids) if sub_in_ids else "None yet"
-            embed = discord.Embed(
-                title=f"Sub Out Requested · {data['title']}",
-                description=(
-                    f"<@{player_uid}> requested **Sub Out** at **`{pos}`**.\n"
-                    f"**Kickoff:** <t:{data['kickoff_ts']}:F> (<t:{data['kickoff_ts']}:R>)\n\n"
-                    f"**Ready to Sub ({len(sub_in_ids)}):** {subs_txt}\n"
-                    "Run `/edit lineup` to assign a replacement."
-                ),
-                color=0xF24646,
-            )
-            view = build_dm_action_view(lineup_id, self.get_primary_jump_url(data), include_actions=False)
-            await manager.send(embed=embed, view=view)
-        except Exception:
-            pass
 
-    async def notify_manager_1h_warning(self, lineup_id: str) -> None:
+        sub_in_ids = data.get("sub_in", [])
+        subs_txt = ", ".join(f"<@{u}>" for u in sub_in_ids) if sub_in_ids else "None yet"
+        embed = discord.Embed(
+            title=f"Sub Out Requested · {data['title']}",
+            description=(
+                f"<@{player_uid}> requested **Sub Out** at **`{pos}`**.\n"
+                f"**Kickoff:** <t:{data['kickoff_ts']}:F> (<t:{data['kickoff_ts']}:R>)\n\n"
+                f"**Ready to Sub ({len(sub_in_ids)}):** {subs_txt}\n"
+                "Run `/edit lineup` to assign a replacement."
+            ),
+            color=0xF24646,
+        )
+        jump_url = self.get_primary_jump_url(data)
+
+        for staff_uid in recipient_ids:
+            try:
+                staff_user = self.bot.get_user(staff_uid) or await self.bot.fetch_user(staff_uid)
+                view = build_dm_action_view(lineup_id, jump_url, include_actions=False)
+                await staff_user.send(embed=embed, view=view)
+            except Exception:
+                pass
+
+    async def notify_staff_1h_warning(self, lineup_id: str) -> None:
         data = self.lineups.get(lineup_id)
         if not data:
-            return
-        creator_id = data.get("creator_id")
-        if not creator_id:
             return
         slots = data["slots"]
         pending = [f"**{pos}** (<@{s['user_id']}>)" for pos, s in slots.items() if s and s.get("status") == "pending"]
@@ -1185,6 +1311,10 @@ class LineupsCog(commands.Cog):
         open_count = max(0, 11 - len(slots))
 
         if not pending and not sub_out and open_count == 0:
+            return
+
+        recipient_ids = await self.resolve_staff_recipient_ids(data)
+        if not recipient_ids:
             return
 
         lines = [
@@ -1201,17 +1331,20 @@ class LineupsCog(commands.Cog):
         subs_txt = ", ".join(f"<@{u}>" for u in sub_in_ids) if sub_in_ids else "None yet"
         lines.append(f"\n**Ready to Sub ({len(sub_in_ids)}):** {subs_txt}")
 
-        try:
-            manager = self.bot.get_user(int(creator_id)) or await self.bot.fetch_user(int(creator_id))
-            embed = discord.Embed(
-                title=f"1 Hour to Kickoff · {data['title']}",
-                description="\n".join(lines),
-                color=0xD4AF37,
-            )
-            view = build_dm_action_view(lineup_id, self.get_primary_jump_url(data), include_actions=False)
-            await manager.send(embed=embed, view=view)
-        except Exception:
-            pass
+        embed = discord.Embed(
+            title=f"1 Hour to Kickoff · {data['title']}",
+            description="\n".join(lines),
+            color=0xD4AF37,
+        )
+        jump_url = self.get_primary_jump_url(data)
+
+        for staff_uid in recipient_ids:
+            try:
+                staff_user = self.bot.get_user(staff_uid) or await self.bot.fetch_user(staff_uid)
+                view = build_dm_action_view(lineup_id, jump_url, include_actions=False)
+                await staff_user.send(embed=embed, view=view)
+            except Exception:
+                pass
 
     # --- Rendering & Cached Avatars ---
     async def fetch_avatars(self, guild: Optional[discord.Guild], slots: Dict[str, dict]) -> Dict[int, Optional[bytes]]:
@@ -1369,7 +1502,7 @@ class LineupsCog(commands.Cog):
             data["messages"] = valid_msgs
             self.save_data()
 
-    # --- Direct Messages (Title-Only Header -> Full Pitch -> Compact Action Card Below) ---
+    # --- Direct Messages (Returns Exact Sent List for Private Hidden Reports) ---
     def build_dm_payload(
         self,
         data: dict,
@@ -1411,16 +1544,16 @@ class LineupsCog(commands.Cog):
         lineup_id: str,
         mode: str,
         only_unnotified: bool = False,
-    ) -> Tuple[int, List[int]]:
+    ) -> Tuple[List[Tuple[str, int]], List[int]]:
         data = self.lineups.get(lineup_id)
         if not data:
-            return 0, []
+            return [], []
 
         notified = data.setdefault("notified_uids", [])
         png_bytes = await self.render_lineup_png(lineup_id)
         jump_url = self.get_primary_jump_url(data)
-        sent = 0
-        failed: List[int] = []
+        sent_entries: List[Tuple[str, int]] = []
+        failed_uids: List[int] = []
         changed = False
 
         for pos, slot in data["slots"].items():
@@ -1451,7 +1584,7 @@ class LineupsCog(commands.Cog):
                 try:
                     user = await self.bot.fetch_user(uid)
                 except Exception:
-                    failed.append(uid)
+                    failed_uids.append(uid)
                     continue
 
             try:
@@ -1459,12 +1592,12 @@ class LineupsCog(commands.Cog):
                 file = discord.File(io.BytesIO(png_bytes), filename="lineup.png")
                 view = build_dm_action_view(lineup_id, jump_url, include_actions=include_actions)
                 await user.send(content=top_content, file=file, embed=bottom_embed, view=view)
-                sent += 1
+                sent_entries.append((pos, uid))
                 if mode == "callup" and uid not in notified:
                     notified.append(uid)
                     changed = True
             except Exception:
-                failed.append(uid)
+                failed_uids.append(uid)
 
         if changed:
             self.save_data()
@@ -1481,10 +1614,11 @@ class LineupsCog(commands.Cog):
                         file = discord.File(io.BytesIO(png_bytes), filename="lineup.png")
                         view = build_dm_action_view(lineup_id, jump_url, include_actions=False)
                         await user.send(content=top_content, file=file, embed=bottom_embed, view=view)
+                        sent_entries.append(("SUB", uid))
                     except Exception:
-                        pass
+                        failed_uids.append(uid)
 
-        return sent, failed
+        return sent_entries, failed_uids
 
     # --- Public Channel Button Handler (Hidden Ephemeral Confirmation) ---
     async def handle_public_action(self, interaction: discord.Interaction, action: str) -> None:
@@ -1527,7 +1661,7 @@ class LineupsCog(commands.Cog):
                     ephemeral=True,
                 )
                 if prev_status != "sub_out":
-                    await self.notify_manager_sub_out(lineup_id, uid, starter_pos)
+                    await self.notify_staff_sub_out(lineup_id, uid, starter_pos)
 
         elif action == "sub_in":
             if starter_pos:
@@ -1599,11 +1733,12 @@ class LineupsCog(commands.Cog):
                 else:
                     await interaction.response.defer(ephemeral=True)
 
+                time_changed = kickoff_ts != data["kickoff_ts"]
                 data["title"] = title
                 data["match_type"] = match_type
                 if formation != data["formation"]:
                     self.apply_formation_change(data, formation)
-                if kickoff_ts != data["kickoff_ts"]:
+                if time_changed:
                     data["kickoff_ts"] = kickoff_ts
                     data["reminded_3h"] = False
                     data["reminded_1h_staff"] = False
@@ -1631,6 +1766,12 @@ class LineupsCog(commands.Cog):
                         view=builder,
                         ephemeral=True,
                     )
+
+                if data.get("messages"):
+                    note = "Match details updated across posted channels."
+                    if time_changed:
+                        note += " Kickoff time changed — tap **Re-DM Squad** if you want to DM players the updated schedule."
+                    await interaction.followup.send(note, ephemeral=True)
                 return
 
         if interaction.type != discord.InteractionType.component:
@@ -1689,7 +1830,7 @@ class LineupsCog(commands.Cog):
                 ephemeral=True,
             )
             if prev_status != "sub_out":
-                await self.notify_manager_sub_out(lineup_id, uid, starter_pos)
+                await self.notify_staff_sub_out(lineup_id, uid, starter_pos)
 
     # --- Automated 3h Reminder, 1h Staff Warning, Exact Kickoff DM & 30m Auto-Lock ---
     @tasks.loop(seconds=30)
@@ -1712,7 +1853,7 @@ class LineupsCog(commands.Cog):
             if not data.get("reminded_1h_staff") and 0 < (kickoff - now) <= 3600:
                 data["reminded_1h_staff"] = True
                 changed = True
-                await self.notify_manager_1h_warning(lid)
+                await self.notify_staff_1h_warning(lid)
 
             if not data.get("reminded_kickoff") and 0 <= (now - kickoff) <= 300:
                 data["reminded_kickoff"] = True
@@ -1764,11 +1905,87 @@ class LineupsCog(commands.Cog):
             await interaction.response.send_message("No active team sheet found.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
-        sent, failed = await self.send_squad_dms(lid, mode="reminder_3h")
-        report = f"Reminder DMs sent: **{sent}/{sent + len(failed)}**."
-        if failed:
-            report += "\nCould not DM (DMs disabled): " + ", ".join(f"<@{uid}>" for uid in failed)
+        sent_entries, failed_uids = await self.send_squad_dms(lid, mode="reminder_3h")
+        report = format_dm_report(sent_entries, failed_uids, prefix="Reminder DMs")
+        if not report:
+            report = "No players available to DM on this team sheet."
         await interaction.followup.send(report, ephemeral=True)
+
+    # --- Staff Role Management Commands: /staff add, /staff remove, /staff list ---
+    @staff_group.command(name="add", description="Add an Admin or Management role to receive Sub Out & 1-Hour Warning DMs")
+    @app_commands.describe(role="Select the Admin or Management role to alert")
+    async def staff_add(self, interaction: discord.Interaction, role: discord.Role):
+        gkey = str(interaction.guild_id)
+        gcfg = self.staff_config.setdefault(gkey, {"role_ids": []})
+        role_ids: List[int] = [int(r) for r in gcfg.get("role_ids", [])]
+
+        if role.id not in role_ids:
+            role_ids.append(role.id)
+            gcfg["role_ids"] = role_ids
+            self.save_staff_config()
+
+        if self.bot.intents.members and not interaction.guild.chunked:
+            try:
+                await interaction.guild.chunk(cache=True)
+            except Exception:
+                pass
+
+        members = [m for m in role.members if not m.bot]
+        member_mentions = ", ".join(m.mention for m in members) if members else "No cached members found"
+        msg = (
+            f"Added {role.mention} to lineup staff alerts.\n"
+            f"**Members receiving alerts ({len(members)}):** {member_mentions}"
+        )
+        if not self.bot.intents.members:
+            msg += "\n*(Note: Enable `intents.members = True` in `bot.py` & Discord Developer Portal so all role members are always detected.)*"
+        await interaction.response.send_message(msg, ephemeral=True)
+
+    @staff_group.command(name="remove", description="Remove a role from lineup staff alerts")
+    @app_commands.describe(role="Select the role to remove")
+    async def staff_remove(self, interaction: discord.Interaction, role: discord.Role):
+        gkey = str(interaction.guild_id)
+        gcfg = self.staff_config.get(gkey, {"role_ids": []})
+        role_ids: List[int] = [int(r) for r in gcfg.get("role_ids", [])]
+
+        if role.id in role_ids:
+            role_ids.remove(role.id)
+            gcfg["role_ids"] = role_ids
+            self.save_staff_config()
+            await interaction.response.send_message(f"Removed {role.mention} from lineup staff alerts.", ephemeral=True)
+        else:
+            await interaction.response.send_message(f"{role.mention} was not in the lineup staff alert list.", ephemeral=True)
+
+    @staff_group.command(name="list", description="View which roles and members currently receive lineup staff alerts")
+    async def staff_list(self, interaction: discord.Interaction):
+        role_ids = self.get_guild_staff_roles(interaction.guild_id)
+        if not role_ids:
+            await interaction.response.send_message(
+                "No staff alert roles configured yet. Run `/staff add @Role` to add your Admin and Management roles.",
+                ephemeral=True,
+            )
+            return
+
+        if self.bot.intents.members and not interaction.guild.chunked:
+            try:
+                await interaction.guild.chunk(cache=True)
+            except Exception:
+                pass
+
+        lines: List[str] = []
+        unique_members: Set[int] = set()
+        for rid in role_ids:
+            role = interaction.guild.get_role(rid)
+            if role:
+                members = [m for m in role.members if not m.bot]
+                for m in members:
+                    unique_members.add(m.id)
+                m_txt = ", ".join(m.mention for m in members) if members else "None"
+                lines.append(f"• {role.mention} (**{len(members)}**): {m_txt}")
+            else:
+                lines.append(f"• Deleted Role (`{rid}`)")
+
+        lines.append(f"\n**Total unique staff receiving DM alerts:** `{len(unique_members)}` *(plus whoever created the sheet)*")
+        await interaction.response.send_message("\n".join(lines), ephemeral=True)
 
     # --- Right-Click / Mobile Long-Press Context Menu ---
     async def edit_context_menu(self, interaction: discord.Interaction, message: discord.Message):

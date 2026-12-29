@@ -2,12 +2,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import discord
-from discord import app_commands
 from discord.ext import commands
-
-# ==============================================================================
-# NEXUS ROYALS FC — CHANNEL IDS & CONFIG
-# ==============================================================================
 
 GUILD_ID = 1392881628648308857
 WELCOME_CHANNEL_ID = 1393382660046454825
@@ -21,7 +16,6 @@ GOLD_COLOR = 0xD4AF37
 
 
 def get_play_window_timestamps() -> tuple[int, int]:
-    """Return today's 8:00 PM and 11:00 PM America/New_York Unix timestamps."""
     now = datetime.now(CLUB_TZ)
     start = now.replace(hour=20, minute=0, second=0, microsecond=0)
     end = now.replace(hour=23, minute=0, second=0, microsecond=0)
@@ -77,7 +71,6 @@ def build_welcome_embed(member: discord.Member) -> discord.Embed:
         description=description,
         color=GOLD_COLOR,
     )
-
     if member.guild.icon:
         embed.set_author(name="NEXUS ROYALS FC", icon_url=member.guild.icon.url)
     else:
@@ -88,12 +81,6 @@ def build_welcome_embed(member: discord.Member) -> discord.Embed:
 
 
 class WelcomeCog(commands.Cog):
-    welcome_group = app_commands.Group(
-        name="welcome",
-        description="Manage Nexus Royals FC welcome messages",
-        default_permissions=discord.Permissions(manage_messages=True),
-    )
-
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
@@ -115,19 +102,6 @@ class WelcomeCog(commands.Cog):
             )
         except Exception as e:
             print(f"[Welcome] Failed to send welcome message: {e}", flush=True)
-
-    @welcome_group.command(name="test", description="Preview the welcome message in this channel (staff only)")
-    async def welcome_test(self, interaction: discord.Interaction):
-        member = interaction.user
-        if not isinstance(member, discord.Member):
-            await interaction.response.send_message("Run this inside the server.", ephemeral=True)
-            return
-        await interaction.response.send_message(
-            content=f"Welcome to **Nexus Royals FC**, {member.mention}!",
-            embed=build_welcome_embed(member),
-            view=build_welcome_view(member.guild.id),
-            ephemeral=True,
-        )
 
 
 async def setup(bot: commands.Bot):

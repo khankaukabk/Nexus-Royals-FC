@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -23,9 +24,84 @@ DEFAULT_AVAIL_CHANNEL_ID = 1542646321817587852  # #📋│teamsheet-rsvp
 DAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 DAY_UPPER = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 
+TIME_RANGES: Dict[str, dict] = {
+    "20:00-21:00": {
+        "short": "8–9 PM",
+        "label": "8:00 – 9:00 PM EST",
+        "desc": "First hour only (Early)",
+        "start_hm": (20, 0),
+        "end_hm": (21, 0),
+    },
+    "20:00-21:30": {
+        "short": "8–9:30 PM",
+        "label": "8:00 – 9:30 PM EST",
+        "desc": "First half only (Early)",
+        "start_hm": (20, 0),
+        "end_hm": (21, 30),
+    },
+    "20:00-22:00": {
+        "short": "8–10 PM",
+        "label": "8:00 – 10:00 PM EST",
+        "desc": "First two hours",
+        "start_hm": (20, 0),
+        "end_hm": (22, 0),
+    },
+    "20:30-23:00": {
+        "short": "8:30–11 PM",
+        "label": "8:30 – 11:00 PM EST",
+        "desc": "Joining 30 min late",
+        "start_hm": (20, 30),
+        "end_hm": (23, 0),
+    },
+    "21:00-23:00": {
+        "short": "9–11 PM",
+        "label": "9:00 – 11:00 PM EST",
+        "desc": "Available from 9 PM EST",
+        "start_hm": (21, 0),
+        "end_hm": (23, 0),
+    },
+    "21:30-23:00": {
+        "short": "9:30–11 PM",
+        "label": "9:30 – 11:00 PM EST",
+        "desc": "Late arrival / second half",
+        "start_hm": (21, 30),
+        "end_hm": (23, 0),
+    },
+    "22:00-23:00": {
+        "short": "10–11 PM",
+        "label": "10:00 – 11:00 PM EST",
+        "desc": "Last hour only",
+        "start_hm": (22, 0),
+        "end_hm": (23, 0),
+    },
+    "21:30+": {
+        "short": "9:30 PM+",
+        "label": "9:30 PM+ EST (Sub Only)",
+        "desc": "Late sub if needed",
+        "start_hm": (21, 30),
+        "end_hm": None,
+    },
+    "sub_only": {
+        "short": "Sub Only",
+        "label": "Standby / Sub Only",
+        "desc": "Reach out if short on numbers",
+        "start_hm": None,
+        "end_hm": None,
+    },
+}
+
+DEFAULT_LATE_CODE = "21:30-23:00"
+
+POS_KEYWORDS = {
+    "GK": {"gk", "goalkeeper", "goalkeepers", "keeper"},
+    "DEF": {"cb", "cbs", "lcb", "rcb", "lb", "rb", "lwb", "rwb", "def", "defender", "defenders", "center-back", "centre-back", "fullback"},
+    "MID": {"cdm", "dm", "dms", "ldm", "rdm", "cm", "cms", "lcm", "rcm", "cam", "cams", "lam", "ram", "lm", "rm", "mid", "midfielder", "midfielders", "winger", "wingers"},
+    "ATT": {"st", "sts", "ls", "rs", "cf", "lw", "rw", "att", "attacker", "striker", "strikers", "fwd", "forward"},
+}
+
 
 # ==============================================================================
-# DATE & EMBED HELPERS
+# DATE, TIME RANGE, POSITION & EMBED HELPERS
 # ==============================================================================
 
 def get_week_monday(ref: Optional[datetime] = None, next_week: bool = False) -> datetime:
@@ -41,10 +117,7 @@ def get_week_dates(week_start_str: str) -> List[Tuple[str, str, str]]:
     out: List[Tuple[str, str, str]] = []
     for i in range(7):
         dt = start + timedelta(days=i)
-        iso = dt.strftime("%Y-%m-%d")
-        heading = f"{DAY_UPPER[i]} {dt.strftime('%b')} {dt.day}"
-        short = DAY_SHORT[i]
-        out.append((iso, heading, short))
+        out.append((dt.strftime("%Y-%m-%d"), f"{DAY_UPPER[i]} {dt.strftime('%b')} {dt.day}", DAY_SHORT[i]))
     return out
 
 
@@ -54,11 +127,68 @@ def format_week_range(week_start_str: str) -> str:
     return f"{start.strftime('%b')} {start.day} – {end.strftime('%b')} {end.day}"
 
 
-def get_club_hours_timestamps(week_start_str: str) -> Tuple[int, int]:
-    start = datetime.strptime(week_start_str, "%Y-%m-%d").replace(tzinfo=CLUB_TZ)
+def get_club_hours_timestamps(day_iso: str) -> Tuple[int, int, int]:
+    start = datetime.strptime(day_iso, "%Y-%m-%d").replace(tzinfo=CLUB_TZ)
     t_start = start.replace(hour=20, minute=0, second=0, microsecond=0)
     t_end = start.replace(hour=23, minute=0, second=0, microsecond=0)
-    return int(t_start.timestamp()), int(t_end.timestamp())
+    t_late = start.replace(hour=21, minute=30, second=0, microsecond=0)
+    return int(t_start.timestamp()), int(t_end.timestamp()), int(t_late.timestamp())
+
+
+def get_range_short(code: Optional[str]) -> str:
+    info = TIME_RANGES.get(code or "", TIME_RANGES["21:30+"])
+    return info["short"]
+
+
+def get_range_label(code: Optional[str]) -> str:
+    info = TIME_RANGES.get(code or "", TIME_RANGES["21:30+"])
+    return info["label"]
+
+
+def format_range_with_local(day_iso: str, code: Optional[str]) -> str:
+    info = TIME_RANGES.get(code or "", TIME_RANGES["21:30+"])
+    if info["start_hm"] is None:
+        return info["label"]
+    base = datetime.strptime(day_iso, "%Y-%m-%d").replace(tzinfo=CLUB_TZ)
+    sh, sm = info["start_hm"]
+    ts_start = int(base.replace(hour=sh, minute=sm, second=0, microsecond=0).timestamp())
+    if info["end_hm"] is None:
+        return f"{info['short']} EST (<t:{ts_start}:t>+)"
+    eh, em = info["end_hm"]
+    ts_end = int(base.replace(hour=eh, minute=em, second=0, microsecond=0).timestamp())
+    return f"{info['short']} EST (<t:{ts_start}:t>–<t:{ts_end}:t>)"
+
+
+def classify_position_group(name: str, member: Optional[discord.Member] = None) -> Optional[str]:
+    tokens = set(re.split(r"[^a-zA-Z0-9-]+", name.lower()))
+    for group in ("GK", "DEF", "MID", "ATT"):
+        if tokens & POS_KEYWORDS[group]:
+            return group
+
+    if member:
+        for role in member.roles:
+            rtokens = set(re.split(r"[^a-zA-Z0-9-]+", role.name.lower()))
+            for group in ("GK", "DEF", "MID", "ATT"):
+                if rtokens & POS_KEYWORDS[group]:
+                    return group
+    return None
+
+
+def summarize_positions(entries: List[Tuple[str, Optional[str]]]) -> str:
+    counts = {"GK": 0, "DEF": 0, "MID": 0, "ATT": 0}
+    for _, grp in entries:
+        if grp in counts:
+            counts[grp] += 1
+    parts = [f"{counts[k]} {k}" for k in ("GK", "DEF", "MID", "ATT") if counts[k] > 0]
+    return " · ".join(parts)
+
+
+def readiness_dot(count: int) -> str:
+    if count >= 11:
+        return "🟢"
+    if count >= 8:
+        return "🟡"
+    return "🔴"
 
 
 def render_week_embed(
@@ -68,24 +198,50 @@ def render_week_embed(
     is_test: bool = False,
 ) -> discord.Embed:
     rng = format_week_range(week_start)
-    t_start, t_end = get_club_hours_timestamps(week_start)
+    t_start, t_end, _ = get_club_hours_timestamps(week_start)
     days_info = get_week_dates(week_start)
 
     lines: List[str] = [
-        f"Club hours: **8:00 PM – 11:00 PM EST** (<t:{t_start}:t> – <t:{t_end}:t> your time)",
-        "Tap **Set My Availability** below — lineups build from everyone's answers.",
-        "",
+        f"Club Hours: **8:00–11:00 PM EST** (<t:{t_start}:t>–<t:{t_end}:t> your time)",
+        "Tap **Set My Availability** — use **Late / Sub Only** for custom times.",
+        "────────────────",
     ]
 
     for iso, heading, _ in days_info:
-        players = [
-            r["name"]
-            for r in responses.values()
-            if not r.get("unavailable") and iso in r.get("days", [])
-        ]
-        players.sort(key=lambda s: s.lower())
-        lines.append(f"**{heading}** — `{len(players)}`")
-        lines.append(" · ".join(players) if players else "*No players yet*")
+        full_entries: List[Tuple[str, Optional[str]]] = []
+        late_entries: List[Tuple[str, str]] = []
+
+        for uid_str, r in responses.items():
+            if r.get("unavailable"):
+                continue
+            nm = r.get("name", "Player")
+            if iso in r.get("days", []):
+                grp = r.get("pos_group")
+                if not grp:
+                    member = guild.get_member(int(uid_str)) if (guild and uid_str.isdigit()) else None
+                    grp = classify_position_group(nm, member)
+                full_entries.append((nm, grp))
+            elif iso in r.get("late_days", []):
+                code = r.get("late_times", {}).get(iso, "21:30+")
+                late_entries.append((nm, get_range_short(code)))
+
+        full_entries.sort(key=lambda x: x[0].lower())
+        late_entries.sort(key=lambda x: x[0].lower())
+
+        cnt = len(full_entries)
+        dot = readiness_dot(cnt)
+        late_badge = f"  `+{len(late_entries)} Sub/Late`" if late_entries else ""
+        pos_str = summarize_positions(full_entries)
+        pos_tag = f"\n`{pos_str}`" if pos_str else ""
+
+        lines.append(f"{dot} **{heading}** — `{cnt}`{late_badge}{pos_tag}")
+        if full_entries:
+            lines.append(" · ".join(nm for nm, _ in full_entries))
+        else:
+            lines.append("*No full-window players yet*")
+        if late_entries:
+            formatted_late = ", ".join(f"{nm} (`{rng_s}`)" for nm, rng_s in late_entries)
+            lines.append(f"*Partial / Late:* {formatted_late}")
         lines.append("")
 
     unavail_names = sorted(
@@ -93,12 +249,17 @@ def render_week_embed(
         key=lambda s: s.lower(),
     )
     if unavail_names:
-        lines.append(f"**Not Available This Week ({len(unavail_names)}):** {', '.join(unavail_names)}")
+        lines.append("────────────────")
+        lines.append(f"**Not Available ({len(unavail_names)}):** {', '.join(unavail_names)}")
+
+    desc = "\n".join(lines).strip()
+    if len(desc) > 4000:
+        desc = desc[:3980].rstrip() + "\n…*(truncated)*"
 
     title_prefix = "Preview · Weekly Availability" if is_test else "Weekly Availability"
     embed = discord.Embed(
         title=f"{title_prefix} · {rng}",
-        description="\n".join(lines).strip(),
+        description=desc,
         color=GOLD_COLOR,
     )
     if guild and guild.icon:
@@ -106,14 +267,291 @@ def render_week_embed(
     else:
         embed.set_author(name="NEXUS ROYALS FC")
 
-    total_responded = sum(1 for r in responses.values() if r.get("unavailable") or r.get("days"))
-    footer_note = "Test Preview (Only you can see this)" if is_test else f"Responses submitted: {total_responded}  •  Updates live"
-    embed.set_footer(text=footer_note)
+    total_responded = sum(
+        1 for r in responses.values() if r.get("unavailable") or r.get("days") or r.get("late_days")
+    )
+    if is_test:
+        embed.set_footer(text="🟢 11+ Full XI  •  🟡 8–10 Almost  •  🔴 0–7 Short  •  Preview")
+    else:
+        embed.set_footer(text=f"🟢 11+ Full XI  •  🟡 8–10 Almost  •  🔴 0–7 Short  •  {total_responded} Responded")
     return embed
 
 
 # ==============================================================================
-# QUICK-GLANCE EPHEMERAL DAY SWITCHER (/availability check)
+# SHARED MOBILE & DESKTOP PICKER BASE (LATE / SUB ONLY + TIME RANGE DROPDOWN)
+# ==============================================================================
+
+class _BaseAvailabilityPickerView(discord.ui.View):
+    def __init__(
+        self,
+        week_start: str,
+        existing: dict,
+        is_preview: bool = False,
+    ):
+        super().__init__(timeout=600)
+        self.week_start = week_start
+        self.is_preview = is_preview
+        self.days_info = get_week_dates(week_start)
+        self.all_isos = [d[0] for d in self.days_info]
+
+        self.full_days: Set[str] = set(existing.get("days", []))
+        self.late_days: Set[str] = set(existing.get("late_days", []))
+        self.late_times: Dict[str, str] = {
+            iso: code
+            for iso, code in existing.get("late_times", {}).items()
+            if iso in self.late_days and code in TIME_RANGES
+        }
+        for iso in self.late_days:
+            self.late_times.setdefault(iso, "21:30+")
+
+        self.unavailable: bool = bool(existing.get("unavailable", False))
+        self.late_panel_open: bool = False
+        self.late_target_days: Set[str] = set()
+        self.default_range: str = DEFAULT_LATE_CODE
+        self.notice: Optional[str] = None
+        self._build_items()
+
+    def build_content(self) -> str:
+        t_start, t_end, _ = get_club_hours_timestamps(self.week_start)
+        rng = format_week_range(self.week_start)
+        title_prefix = "Preview · " if self.is_preview else ""
+
+        lines: List[str] = [
+            f"**{title_prefix}Set Availability ({rng})**",
+            f"Full window: **8:00–11:00 PM EST** (<t:{t_start}:t>–<t:{t_end}:t> your time)",
+        ]
+
+        if self.unavailable:
+            lines.append("Selected: **Not available this week**")
+        else:
+            full_lbls = [short for iso, _, short in self.days_info if iso in self.full_days]
+            if full_lbls:
+                lines.append(f"Full (8–11 PM): **{', '.join(full_lbls)}**")
+
+            late_lines: List[str] = []
+            for iso, _, short in self.days_info:
+                if iso in self.late_days:
+                    code = self.late_times.get(iso, "21:30+")
+                    late_lines.append(f"**{short}** ({format_range_with_local(iso, code)})")
+            if late_lines:
+                lines.append("Partial / Late: " + " · ".join(late_lines))
+
+            if not full_lbls and not late_lines:
+                lines.append("Selected: *None yet*")
+
+        if self.notice:
+            lines.append(f"*{self.notice}*")
+
+        if self.late_panel_open:
+            lines.append("Pick **day(s)** and **time range** in the dropdowns below, then tap **Done**.")
+        else:
+            lines.append("*Tap day = Full (Green) · Tap again or **Late / Sub Only** for time range*")
+
+        return "\n".join(lines)
+
+    def _day_button_style(self, iso: str) -> discord.ButtonStyle:
+        if iso in self.full_days:
+            return discord.ButtonStyle.success
+        if iso in self.late_days:
+            return discord.ButtonStyle.primary
+        return discord.ButtonStyle.secondary
+
+    def _build_items(self) -> None:
+        self.clear_items()
+
+        for idx in range(5):
+            iso, _, short = self.days_info[idx]
+            btn = discord.ui.Button(label=short, style=self._day_button_style(iso), row=0)
+            btn.callback = self._make_day_cb(iso)
+            self.add_item(btn)
+
+        for idx in (5, 6):
+            iso, _, short = self.days_info[idx]
+            btn = discord.ui.Button(label=short, style=self._day_button_style(iso), row=1)
+            btn.callback = self._make_day_cb(iso)
+            self.add_item(btn)
+
+        btn_all = discord.ui.Button(
+            label="All Week",
+            style=discord.ButtonStyle.success if len(self.full_days) == 7 else discord.ButtonStyle.secondary,
+            row=1,
+        )
+        btn_all.callback = self._on_all_week
+        self.add_item(btn_all)
+
+        btn_same = discord.ui.Button(label="Copy Last", style=discord.ButtonStyle.secondary, row=1)
+        btn_same.callback = self._on_copy_last
+        self.add_item(btn_same)
+
+        late_active = self.late_panel_open or bool(self.late_days)
+        btn_late = discord.ui.Button(
+            label="Late / Sub Only",
+            style=discord.ButtonStyle.primary if late_active else discord.ButtonStyle.secondary,
+            row=2,
+        )
+        btn_late.callback = self._on_toggle_late_panel
+        self.add_item(btn_late)
+
+        btn_unavail = discord.ui.Button(
+            label="Unavailable",
+            style=discord.ButtonStyle.danger if self.unavailable else discord.ButtonStyle.secondary,
+            row=2,
+        )
+        btn_unavail.callback = self._on_unavailable
+        self.add_item(btn_unavail)
+
+        btn_done = discord.ui.Button(label="Done", style=discord.ButtonStyle.success, row=2)
+        btn_done.callback = self._on_done
+        self.add_item(btn_done)
+
+        if self.late_panel_open:
+            day_opts: List[discord.SelectOption] = []
+            for iso, heading, short in self.days_info:
+                date_part = heading.split(" ", 1)[1]
+                if iso in self.full_days:
+                    desc = "Currently: Full (8–11 PM EST)"
+                elif iso in self.late_days:
+                    desc = f"Currently: {get_range_label(self.late_times.get(iso))}"
+                else:
+                    desc = "Currently: Off"
+                day_opts.append(
+                    discord.SelectOption(
+                        label=f"{short} ({date_part})",
+                        value=iso,
+                        description=desc[:100],
+                        default=(iso in self.late_target_days),
+                    )
+                )
+
+            day_sel = discord.ui.Select(
+                placeholder="1. Pick day(s) for partial / late time...",
+                min_values=1,
+                max_values=7,
+                options=day_opts,
+                row=3,
+            )
+            day_sel.callback = self._on_late_days_select
+            self.add_item(day_sel)
+
+            time_opts = [
+                discord.SelectOption(
+                    label=info["label"],
+                    value=code,
+                    description=info["desc"],
+                    default=(code == self.default_range),
+                )
+                for code, info in TIME_RANGES.items()
+            ]
+            time_sel = discord.ui.Select(
+                placeholder="2. Choose time range (EST)...",
+                min_values=1,
+                max_values=1,
+                options=time_opts,
+                row=4,
+            )
+            time_sel.callback = self._on_time_range_select
+            self.add_item(time_sel)
+
+    def _make_day_cb(self, iso: str):
+        async def _cb(interaction: discord.Interaction):
+            self.notice = None
+            self.unavailable = False
+            short = next(s for i, _, s in self.days_info if i == iso)
+
+            if iso in self.full_days:
+                self.full_days.remove(iso)
+                self.late_days.add(iso)
+                self.late_times[iso] = self.default_range
+                self.late_target_days = {iso}
+                self.late_panel_open = True
+                self.notice = f"Pick a time range below for **{short}**."
+            elif iso in self.late_days:
+                self.late_days.remove(iso)
+                self.late_times.pop(iso, None)
+                self.late_target_days.discard(iso)
+                if not self.late_days and not self.late_target_days:
+                    self.late_panel_open = False
+            else:
+                self.full_days.add(iso)
+                self.late_target_days.discard(iso)
+
+            self._build_items()
+            await interaction.response.edit_message(content=self.build_content(), view=self)
+        return _cb
+
+    async def _on_all_week(self, interaction: discord.Interaction):
+        self.notice = None
+        self.unavailable = False
+        self.late_days.clear()
+        self.late_times.clear()
+        self.late_target_days.clear()
+        self.late_panel_open = False
+        if len(self.full_days) == 7:
+            self.full_days.clear()
+        else:
+            self.full_days = set(self.all_isos)
+        self._build_items()
+        await interaction.response.edit_message(content=self.build_content(), view=self)
+
+    async def _on_toggle_late_panel(self, interaction: discord.Interaction):
+        self.notice = None
+        self.unavailable = False
+        self.late_panel_open = not self.late_panel_open
+        if self.late_panel_open:
+            # Start with clean target selection so adding a new day never overwrites an existing late day
+            self.late_target_days = set()
+        self._build_items()
+        await interaction.response.edit_message(content=self.build_content(), view=self)
+
+    async def _on_late_days_select(self, interaction: discord.Interaction):
+        self.unavailable = False
+        chosen = set(interaction.data["values"])
+        self.late_target_days = chosen
+        for iso in chosen:
+            self.full_days.discard(iso)
+            self.late_days.add(iso)
+            self.late_times.setdefault(iso, self.default_range)
+        short_list = ", ".join(s for i, _, s in self.days_info if i in chosen)
+        self.notice = f"Editing **{short_list}** — choose a time range in dropdown 2 below."
+        self._build_items()
+        await interaction.response.edit_message(content=self.build_content(), view=self)
+
+    async def _on_time_range_select(self, interaction: discord.Interaction):
+        self.unavailable = False
+        code = interaction.data["values"][0]
+        self.default_range = code
+        if self.late_target_days:
+            for iso in self.late_target_days:
+                self.full_days.discard(iso)
+                self.late_days.add(iso)
+                self.late_times[iso] = code
+            short_list = ", ".join(s for i, _, s in self.days_info if i in self.late_target_days)
+            self.notice = f"Set **{short_list}** to **{get_range_label(code)}**."
+        else:
+            self.notice = f"Selected **{get_range_label(code)}** — now pick day(s) in dropdown 1 above."
+        self._build_items()
+        await interaction.response.edit_message(content=self.build_content(), view=self)
+
+    async def _on_unavailable(self, interaction: discord.Interaction):
+        self.notice = None
+        self.full_days.clear()
+        self.late_days.clear()
+        self.late_times.clear()
+        self.late_target_days.clear()
+        self.late_panel_open = False
+        self.unavailable = True
+        self._build_items()
+        await interaction.response.edit_message(content=self.build_content(), view=self)
+
+    async def _on_copy_last(self, interaction: discord.Interaction):
+        raise NotImplementedError
+
+    async def _on_done(self, interaction: discord.Interaction):
+        raise NotImplementedError
+
+
+# ==============================================================================
+# QUICK-GLANCE EPHEMERAL DAY SWITCHER + ONE-TAP BUILD LINEUP
 # ==============================================================================
 
 class QuickGlanceDayView(discord.ui.View):
@@ -123,7 +561,7 @@ class QuickGlanceDayView(discord.ui.View):
         self.week_key = week_key
         self.selected_iso = selected_iso
         self.guild = guild
-        self._build_select()
+        self._build_items()
 
     def build_embed(self) -> discord.Embed:
         week = self.cog.data["weeks"].get(self.week_key, {})
@@ -132,36 +570,59 @@ class QuickGlanceDayView(discord.ui.View):
         responses: Dict[str, dict] = week.get("responses", {})
 
         heading = next((h for iso, h, _ in days_info if iso == self.selected_iso), self.selected_iso)
-        t_start, t_end = get_club_hours_timestamps(self.selected_iso)
+        t_start, t_end, _ = get_club_hours_timestamps(self.selected_iso)
 
-        avail_entries: List[str] = []
+        full_rows: List[Tuple[str, str, Optional[str]]] = []
+        late_rows: List[Tuple[str, str, str]] = []
+
         for uid_str, r in sorted(responses.items(), key=lambda kv: kv[1].get("name", "").lower()):
-            if not r.get("unavailable") and self.selected_iso in r.get("days", []):
-                avail_entries.append(f"• **{r['name']}** (<@{uid_str}>)")
+            if r.get("unavailable"):
+                continue
+            nm = r.get("name", "Player")
+            if self.selected_iso in r.get("days", []):
+                grp = r.get("pos_group")
+                if not grp and self.guild and uid_str.isdigit():
+                    grp = classify_position_group(nm, self.guild.get_member(int(uid_str)))
+                full_rows.append((uid_str, nm, grp))
+            elif self.selected_iso in r.get("late_days", []):
+                code = r.get("late_times", {}).get(self.selected_iso, "21:30+")
+                late_rows.append((uid_str, nm, code))
 
-        unavail_names = sorted(
-            [r["name"] for r in responses.values() if r.get("unavailable")],
-            key=lambda s: s.lower(),
-        )
+        pos_str = summarize_positions([(nm, grp) for _, nm, grp in full_rows])
+        dot = readiness_dot(len(full_rows))
 
         desc_lines = [
-            f"Window: **8:00 PM – 11:00 PM EST** (<t:{t_start}:t> – <t:{t_end}:t> your time)",
+            f"Window: **8:00–11:00 PM EST** (<t:{t_start}:t>–<t:{t_end}:t> your time)",
+            f"Readiness: {dot} **{len(full_rows)} Full**" + (f"  ·  `{pos_str}`" if pos_str else ""),
             "",
-            f"**Available Players ({len(avail_entries)})**",
-            "\n".join(avail_entries) if avail_entries else "*No one has marked available for this day yet.*",
+            f"**Full Availability ({len(full_rows)})**",
+            "\n".join(f"• **{nm}** (<@{uid}>)" for uid, nm, _ in full_rows) if full_rows else "*None yet*",
         ]
 
+        if late_rows:
+            desc_lines.extend([
+                "",
+                f"**Partial / Late / Sub Only ({len(late_rows)})**",
+                "\n".join(
+                    f"• **{nm}** (<@{uid}>) — {format_range_with_local(self.selected_iso, code)}"
+                    for uid, nm, code in late_rows
+                ),
+            ])
+
+        unavail_names = sorted([r["name"] for r in responses.values() if r.get("unavailable")], key=lambda s: s.lower())
         if unavail_names:
             desc_lines.extend(["", f"**Out All Week ({len(unavail_names)}):** {', '.join(unavail_names)}"])
 
-        # Also check non-responders if reminder role is configured
         if self.guild:
             cfg = self.cog.get_guild_cfg(self.guild.id)
             rid = cfg.get("remind_role_id")
             if rid:
                 role = self.guild.get_role(int(rid))
                 if role:
-                    responded_uids = {int(u) for u, r in responses.items() if r.get("unavailable") or r.get("days")}
+                    responded_uids = {
+                        int(u) for u, r in responses.items()
+                        if r.get("unavailable") or r.get("days") or r.get("late_days")
+                    }
                     missing = [m.display_name for m in role.members if not m.bot and m.id not in responded_uids]
                     if missing:
                         desc_lines.extend(["", f"**No Response Yet ({len(missing)}):** {', '.join(missing[:20])}"])
@@ -171,10 +632,10 @@ class QuickGlanceDayView(discord.ui.View):
             description="\n".join(desc_lines),
             color=GOLD_COLOR,
         )
-        embed.set_footer(text="Use the dropdown below to switch days")
+        embed.set_footer(text="Switch days below or tap Build Lineup to create a sheet")
         return embed
 
-    def _build_select(self) -> None:
+    def _build_items(self) -> None:
         self.clear_items()
         week = self.cog.data["weeks"].get(self.week_key, {})
         week_start = week.get("week_start", get_week_monday().strftime("%Y-%m-%d"))
@@ -185,10 +646,12 @@ class QuickGlanceDayView(discord.ui.View):
         opts: List[discord.SelectOption] = []
         for iso, heading, _ in days_info:
             cnt = sum(1 for r in responses.values() if not r.get("unavailable") and iso in r.get("days", []))
+            late_cnt = sum(1 for r in responses.values() if not r.get("unavailable") and iso in r.get("late_days", []))
             prefix = "Today · " if iso == today_iso else ""
+            late_str = f" (+{late_cnt} sub)" if late_cnt else ""
             opts.append(
                 discord.SelectOption(
-                    label=f"{prefix}{heading} — {cnt} available",
+                    label=f"{prefix}{heading} — {cnt} full{late_str}",
                     value=iso,
                     default=(iso == self.selected_iso),
                 )
@@ -198,14 +661,25 @@ class QuickGlanceDayView(discord.ui.View):
         sel.callback = self._on_switch
         self.add_item(sel)
 
+        btn_build = discord.ui.Button(label="Build Lineup", style=discord.ButtonStyle.success, row=1)
+        btn_build.callback = self._on_build_lineup
+        self.add_item(btn_build)
+
     async def _on_switch(self, interaction: discord.Interaction):
         self.selected_iso = interaction.data["values"][0]
-        self._build_select()
+        self._build_items()
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    async def _on_build_lineup(self, interaction: discord.Interaction):
+        lineups_cog = self.cog.bot.get_cog("LineupsCog")
+        if not lineups_cog:
+            await interaction.response.send_message("Lineups system is not loaded.", ephemeral=True)
+            return
+        await lineups_cog.open_details_modal(interaction, default_date=self.selected_iso)
 
 
 # ==============================================================================
-# SANDBOX TEST VIEW (/availability test — ZERO PUBLIC SPAM)
+# SANDBOX TEST VIEW (/schedule test — ZERO PUBLIC SPAM)
 # ==============================================================================
 
 class SandboxTestCardView(discord.ui.View):
@@ -215,127 +689,61 @@ class SandboxTestCardView(discord.ui.View):
         self.guild = guild
         days = [d[0] for d in get_week_dates(week_start)]
         self.sample_responses: Dict[str, dict] = {
-            "1": {"name": "Zerox | DM", "days": days[:6], "unavailable": False},
-            "2": {"name": "Psephyr", "days": days, "unavailable": False},
-            "3": {"name": "Tortuga | ST", "days": [days[0], days[1], days[3], days[6]], "unavailable": False},
-            "4": {"name": "Solly | CB", "days": days[:5], "unavailable": False},
-            "5": {"name": "Chaser | GK", "days": [days[1], days[2], days[4], days[6]], "unavailable": False},
-            str(tester.id): {"name": tester.display_name, "days": [days[1], days[3]], "unavailable": False},
+            "1": {"name": "Chaser | GK", "pos_group": "GK", "days": days[:6], "late_days": [days[6]], "late_times": {days[6]: "21:00-23:00"}, "unavailable": False},
+            "2": {"name": "Solly | CB", "pos_group": "DEF", "days": days, "late_days": [], "late_times": {}, "unavailable": False},
+            "3": {"name": "Codes | CB", "pos_group": "DEF", "days": days[:5], "late_days": [days[5]], "late_times": {days[5]: "21:30+"}, "unavailable": False},
+            "4": {"name": "Max | CB", "pos_group": "DEF", "days": [days[0], days[1], days[2], days[3], days[6]], "late_days": [], "late_times": {}, "unavailable": False},
+            "5": {"name": "Zerox | DM", "pos_group": "MID", "days": days, "late_days": [], "late_times": {}, "unavailable": False},
+            "6": {"name": "Unleash | DM", "pos_group": "MID", "days": days[:5], "late_days": [], "late_times": {}, "unavailable": False},
+            "7": {"name": "Kay | CAM", "pos_group": "MID", "days": [days[0], days[1], days[3], days[4]], "late_days": [days[2]], "late_times": {days[2]: "20:00-21:00"}, "unavailable": False},
+            "8": {"name": "Psephyr | LM", "pos_group": "MID", "days": days, "late_days": [], "late_times": {}, "unavailable": False},
+            "9": {"name": "Diablo | RM", "pos_group": "MID", "days": [days[1], days[2], days[3], days[5]], "late_days": [], "late_times": {}, "unavailable": False},
+            "10": {"name": "Tortuga | ST", "pos_group": "ATT", "days": [days[0], days[1], days[3], days[6]], "late_days": [], "late_times": {}, "unavailable": False},
+            "11": {"name": "Alfie | ST", "pos_group": "ATT", "days": [days[1], days[3], days[4]], "late_days": [days[0]], "late_times": {days[0]: "21:00-23:00"}, "unavailable": False},
+            str(tester.id): {
+                "name": tester.display_name,
+                "pos_group": classify_position_group(tester.display_name, tester),
+                "days": [days[1], days[3]],
+                "late_days": [days[4]],
+                "late_times": {days[4]: "21:00-23:00"},
+                "unavailable": False,
+            },
         }
 
     @discord.ui.button(label="Set My Availability", style=discord.ButtonStyle.primary)
     async def test_open_picker(self, interaction: discord.Interaction, button: discord.ui.Button):
-        picker = SandboxPickerView(self, interaction.user)
-        await interaction.response.edit_message(
-            content=picker.build_content(),
-            embed=None,
-            view=picker,
-        )
+        existing = self.sample_responses.get(str(interaction.user.id), {})
+        picker = SandboxPickerView(self, interaction.user, existing)
+        await interaction.response.edit_message(content=picker.build_content(), embed=None, view=picker)
 
 
-class SandboxPickerView(discord.ui.View):
-    def __init__(self, parent_card: SandboxTestCardView, user: discord.abc.User):
-        super().__init__(timeout=600)
+class SandboxPickerView(_BaseAvailabilityPickerView):
+    def __init__(self, parent_card: SandboxTestCardView, user: discord.abc.User, existing: dict):
+        super().__init__(parent_card.week_start, existing, is_preview=True)
         self.parent_card = parent_card
         self.user = user
-        self.days_info = get_week_dates(parent_card.week_start)
-        self.all_isos = [d[0] for d in self.days_info]
-        existing = parent_card.sample_responses.get(str(user.id), {})
-        self.selected: Set[str] = set(existing.get("days", []))
-        self.unavailable: bool = bool(existing.get("unavailable", False))
-        self._build_items()
 
-    def build_content(self) -> str:
-        t_start, t_end = get_club_hours_timestamps(self.parent_card.week_start)
-        rng = format_week_range(self.parent_card.week_start)
-        if self.unavailable:
-            status = "Selected: **Not available this week**"
-        elif self.selected:
-            chosen = [short for iso, _, short in self.days_info if iso in self.selected]
-            status = f"Selected (**{len(chosen)}/7**): **{', '.join(chosen)}**"
-        else:
-            status = "Selected: *None yet — tap the days you can play*"
-
-        return (
-            f"**Preview · Set Your Availability ({rng})**\n"
-            f"Club hours: **8:00 PM – 11:00 PM EST** (<t:{t_start}:t> – <t:{t_end}:t> your time)\n"
-            f"{status}\n"
-            "Tap days to toggle, then hit **Done** to return to the preview card."
-        )
-
-    def _build_items(self) -> None:
-        self.clear_items()
-        for idx in range(5):
-            iso, _, short = self.days_info[idx]
-            btn = discord.ui.Button(
-                label=short,
-                style=discord.ButtonStyle.success if iso in self.selected else discord.ButtonStyle.secondary,
-                row=0,
-            )
-            btn.callback = self._make_cb(iso)
-            self.add_item(btn)
-
-        for idx in (5, 6):
-            iso, _, short = self.days_info[idx]
-            btn = discord.ui.Button(
-                label=short,
-                style=discord.ButtonStyle.success if iso in self.selected else discord.ButtonStyle.secondary,
-                row=1,
-            )
-            btn.callback = self._make_cb(iso)
-            self.add_item(btn)
-
-        btn_all = discord.ui.Button(
-            label="All Week",
-            style=discord.ButtonStyle.primary if len(self.selected) == 7 else discord.ButtonStyle.secondary,
-            row=1,
-        )
-        btn_all.callback = self._on_all
-        self.add_item(btn_all)
-
-        btn_unavail = discord.ui.Button(
-            label="Not Available",
-            style=discord.ButtonStyle.danger if self.unavailable else discord.ButtonStyle.secondary,
-            row=2,
-        )
-        btn_unavail.callback = self._on_unavail
-        self.add_item(btn_unavail)
-
-        btn_done = discord.ui.Button(label="Done", style=discord.ButtonStyle.primary, row=2)
-        btn_done.callback = self._on_done
-        self.add_item(btn_done)
-
-    def _make_cb(self, iso: str):
-        async def _cb(interaction: discord.Interaction):
-            self.unavailable = False
-            if iso in self.selected:
-                self.selected.remove(iso)
-            else:
-                self.selected.add(iso)
-            self._build_items()
-            await interaction.response.edit_message(content=self.build_content(), view=self)
-        return _cb
-
-    async def _on_all(self, interaction: discord.Interaction):
+    async def _on_copy_last(self, interaction: discord.Interaction):
         self.unavailable = False
-        if len(self.selected) == 7:
-            self.selected.clear()
-        else:
-            self.selected = set(self.all_isos)
-        self._build_items()
-        await interaction.response.edit_message(content=self.build_content(), view=self)
-
-    async def _on_unavail(self, interaction: discord.Interaction):
-        self.selected.clear()
-        self.unavailable = True
+        self.full_days = {self.all_isos[0], self.all_isos[2]}
+        self.late_days = {self.all_isos[3]}
+        self.late_times = {self.all_isos[3]: "21:00-23:00"}
+        self.late_target_days = set()
+        self.notice = "Loaded sample previous week pattern (live sheets copy your real saved week)."
         self._build_items()
         await interaction.response.edit_message(content=self.build_content(), view=self)
 
     async def _on_done(self, interaction: discord.Interaction):
-        ordered = [iso for iso in self.all_isos if iso in self.selected]
+        ordered_full = [iso for iso in self.all_isos if iso in self.full_days]
+        ordered_late = [iso for iso in self.all_isos if iso in self.late_days]
+        saved_times = {iso: self.late_times.get(iso, "21:30+") for iso in ordered_late}
+        member = self.user if isinstance(self.user, discord.Member) else None
         self.parent_card.sample_responses[str(self.user.id)] = {
             "name": self.user.display_name,
-            "days": ordered,
+            "pos_group": classify_position_group(self.user.display_name, member),
+            "days": ordered_full,
+            "late_days": ordered_late,
+            "late_times": saved_times,
             "unavailable": self.unavailable,
         }
         embed = render_week_embed(
@@ -345,7 +753,7 @@ class SandboxPickerView(discord.ui.View):
             is_test=True,
         )
         await interaction.response.edit_message(
-            content="Preview updated! Check how it looks on mobile & desktop:",
+            content="Preview updated! Check how it looks on phone & PC:",
             embed=embed,
             view=self.parent_card,
         )
@@ -373,107 +781,31 @@ class AvailabilityPublicView(discord.ui.View):
         await self.cog.open_picker(interaction, week_key)
 
 
-class AvailabilityPickerView(discord.ui.View):
+class AvailabilityPickerView(_BaseAvailabilityPickerView):
     def __init__(self, cog: "AvailabilityCog", week_key: str, user_id: int):
-        super().__init__(timeout=600)
         self.cog = cog
         self.week_key = week_key
         self.user_id = user_id
-
         week = self.cog.data["weeks"][week_key]
-        self.week_start = week["week_start"]
-        self.days_info = get_week_dates(self.week_start)
-        self.all_isos = [d[0] for d in self.days_info]
-
         existing = week.get("responses", {}).get(str(user_id), {})
-        self.selected: Set[str] = set(existing.get("days", []))
-        self.unavailable: bool = bool(existing.get("unavailable", False))
-        self._build_items()
+        super().__init__(week["week_start"], existing, is_preview=False)
 
-    def build_content(self) -> str:
-        t_start, t_end = get_club_hours_timestamps(self.week_start)
-        rng = format_week_range(self.week_start)
-        if self.unavailable:
-            status = "Selected: **Not available this week**"
-        elif self.selected:
-            chosen = [short for iso, _, short in self.days_info if iso in self.selected]
-            status = f"Selected (**{len(chosen)}/7**): **{', '.join(chosen)}**"
+    async def _on_copy_last(self, interaction: discord.Interaction):
+        prev_full_idxs, prev_late_map, prev_unavail = self.cog.get_user_previous_pattern(self.week_key, self.user_id)
+        if prev_full_idxs is None:
+            self.notice = "No previous week found for you yet."
         else:
-            status = "Selected: *None yet — tap the days you can play*"
-
-        return (
-            f"**Set Your Availability ({rng})**\n"
-            f"Club hours: **8:00 PM – 11:00 PM EST** (<t:{t_start}:t> – <t:{t_end}:t> your time)\n"
-            f"{status}\n"
-            "Tap days to toggle, then hit **Done**."
-        )
-
-    def _build_items(self) -> None:
-        self.clear_items()
-
-        for idx in range(5):
-            iso, _, short = self.days_info[idx]
-            btn = discord.ui.Button(
-                label=short,
-                style=discord.ButtonStyle.success if iso in self.selected else discord.ButtonStyle.secondary,
-                row=0,
-            )
-            btn.callback = self._make_day_cb(iso)
-            self.add_item(btn)
-
-        for idx in (5, 6):
-            iso, _, short = self.days_info[idx]
-            btn = discord.ui.Button(
-                label=short,
-                style=discord.ButtonStyle.success if iso in self.selected else discord.ButtonStyle.secondary,
-                row=1,
-            )
-            btn.callback = self._make_day_cb(iso)
-            self.add_item(btn)
-
-        btn_all = discord.ui.Button(
-            label="All Week",
-            style=discord.ButtonStyle.primary if len(self.selected) == 7 else discord.ButtonStyle.secondary,
-            row=1,
-        )
-        btn_all.callback = self._on_all_week
-        self.add_item(btn_all)
-
-        btn_unavail = discord.ui.Button(
-            label="Not Available",
-            style=discord.ButtonStyle.danger if self.unavailable else discord.ButtonStyle.secondary,
-            row=2,
-        )
-        btn_unavail.callback = self._on_unavailable
-        self.add_item(btn_unavail)
-
-        btn_done = discord.ui.Button(label="Done", style=discord.ButtonStyle.primary, row=2)
-        btn_done.callback = self._on_done
-        self.add_item(btn_done)
-
-    def _make_day_cb(self, iso: str):
-        async def _cb(interaction: discord.Interaction):
-            self.unavailable = False
-            if iso in self.selected:
-                self.selected.remove(iso)
-            else:
-                self.selected.add(iso)
-            self._build_items()
-            await interaction.response.edit_message(content=self.build_content(), view=self)
-        return _cb
-
-    async def _on_all_week(self, interaction: discord.Interaction):
-        self.unavailable = False
-        if len(self.selected) == 7:
-            self.selected.clear()
-        else:
-            self.selected = set(self.all_isos)
-        self._build_items()
-        await interaction.response.edit_message(content=self.build_content(), view=self)
-
-    async def _on_unavailable(self, interaction: discord.Interaction):
-        self.selected.clear()
-        self.unavailable = True
+            self.unavailable = prev_unavail
+            self.full_days = {self.all_isos[i] for i in prev_full_idxs if 0 <= i < 7}
+            self.late_days = {self.all_isos[i] for i in prev_late_map.keys() if 0 <= i < 7}
+            self.late_times = {
+                self.all_isos[i]: (code if code in TIME_RANGES else "21:30+")
+                for i, code in prev_late_map.items()
+                if 0 <= i < 7
+            }
+            self.late_target_days = set()
+            self.late_panel_open = bool(self.late_days)
+            self.notice = "Copied your schedule from last week — tap Done to save!"
         self._build_items()
         await interaction.response.edit_message(content=self.build_content(), view=self)
 
@@ -487,11 +819,18 @@ class AvailabilityPickerView(discord.ui.View):
         guild = self.cog.bot.get_guild(int(week["guild_id"]))
         member = guild.get_member(self.user_id) if guild else None
         display_name = member.display_name if member else interaction.user.display_name
+        pos_group = classify_position_group(display_name, member)
 
-        ordered_days = [iso for iso in self.all_isos if iso in self.selected]
+        ordered_full = [iso for iso in self.all_isos if iso in self.full_days]
+        ordered_late = [iso for iso in self.all_isos if iso in self.late_days]
+        saved_times = {iso: self.late_times.get(iso, "21:30+") for iso in ordered_late}
+
         week.setdefault("responses", {})[str(self.user_id)] = {
             "name": display_name,
-            "days": ordered_days,
+            "pos_group": pos_group,
+            "days": ordered_full,
+            "late_days": ordered_late,
+            "late_times": saved_times,
             "unavailable": self.unavailable,
             "updated_at": int(time.time()),
         }
@@ -500,9 +839,17 @@ class AvailabilityPickerView(discord.ui.View):
 
         if self.unavailable:
             summary = "Saved! Marked as **Not available this week**."
-        elif ordered_days:
-            chosen = [short for iso, _, short in self.days_info if iso in self.selected]
-            summary = f"Saved! Your availability: **{', '.join(chosen)}**."
+        elif ordered_full or ordered_late:
+            parts = []
+            if ordered_full:
+                parts.append("Full (8–11 PM): **" + ", ".join(s for i, _, s in self.days_info if i in self.full_days) + "**")
+            if ordered_late:
+                late_bits = [
+                    f"**{s}** ({format_range_with_local(i, saved_times[i])})"
+                    for i, _, s in self.days_info if i in self.late_days
+                ]
+                parts.append("Partial / Late: " + ", ".join(late_bits))
+            summary = "Saved!\n" + "\n".join(parts)
         else:
             summary = "Saved! Your availability has been cleared."
 
@@ -510,26 +857,26 @@ class AvailabilityPickerView(discord.ui.View):
 
 
 # ==============================================================================
-# MAIN AVAILABILITY COG
+# MAIN AVAILABILITY COG (/schedule ...)
 # ==============================================================================
 
 class AvailabilityCog(commands.Cog):
-    avail_group = app_commands.Group(
-        name="availability",
-        description="Manage weekly player availability sheets, previews, and quick-glance checks",
+    schedule_group = app_commands.Group(
+        name="schedule",
+        description="Manage weekly player availability, quick-glance checks, and reminders",
         default_permissions=discord.Permissions(manage_messages=True),
     )
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.data: dict = {"config": {}, "weeks": {}, "auto_posted": {}}
+        self.data: dict = {"config": {}, "weeks": {}, "auto_posted": {}, "auto_reminded": {}}
         self.load_data()
 
         self.bot.add_view(AvailabilityPublicView(self))
-        self.weekly_auto_post_loop.start()
+        self.weekly_automation_loop.start()
 
     def cog_unload(self) -> None:
-        self.weekly_auto_post_loop.cancel()
+        self.weekly_automation_loop.cancel()
 
     def load_data(self) -> None:
         if AVAIL_FILE.exists():
@@ -538,6 +885,7 @@ class AvailabilityCog(commands.Cog):
                 self.data["config"] = loaded.get("config", {})
                 self.data["weeks"] = loaded.get("weeks", {})
                 self.data["auto_posted"] = loaded.get("auto_posted", {})
+                self.data["auto_reminded"] = loaded.get("auto_reminded", {})
             except Exception:
                 pass
 
@@ -568,15 +916,42 @@ class AvailabilityCog(commands.Cog):
         matches.sort(reverse=True)
         return matches[0][2]
 
+    def get_user_previous_pattern(
+        self,
+        current_week_key: str,
+        user_id: int,
+    ) -> Tuple[Optional[List[int]], Dict[int, str], bool]:
+        cur = self.data["weeks"].get(current_week_key)
+        if not cur:
+            return None, {}, False
+        gid = int(cur["guild_id"])
+        candidates = [
+            (info.get("week_start", ""), info)
+            for wk, info in self.data["weeks"].items()
+            if wk != current_week_key
+            and int(info.get("guild_id", 0)) == gid
+            and str(user_id) in info.get("responses", {})
+        ]
+        if not candidates:
+            return None, {}, False
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        prev_info = candidates[0][1]
+        resp = prev_info["responses"][str(user_id)]
+        prev_isos = [d[0] for d in get_week_dates(prev_info["week_start"])]
+        prev_times = resp.get("late_times", {})
+
+        full_idxs = [prev_isos.index(d) for d in resp.get("days", []) if d in prev_isos]
+        late_map = {
+            prev_isos.index(d): prev_times.get(d, "21:30+")
+            for d in resp.get("late_days", [])
+            if d in prev_isos
+        }
+        return full_idxs, late_map, bool(resp.get("unavailable", False))
+
     def build_public_embed(self, week_key: str) -> discord.Embed:
         week = self.data["weeks"][week_key]
         guild = self.bot.get_guild(int(week["guild_id"]))
-        return render_week_embed(
-            week["week_start"],
-            week.get("responses", {}),
-            guild=guild,
-            is_test=False,
-        )
+        return render_week_embed(week["week_start"], week.get("responses", {}), guild=guild, is_test=False)
 
     async def post_week_sheet(
         self,
@@ -622,6 +997,79 @@ class AvailabilityCog(commands.Cog):
         view = AvailabilityPickerView(self, week_key, interaction.user.id)
         await interaction.response.send_message(content=view.build_content(), view=view, ephemeral=True)
 
+    async def send_non_responder_dms(self, guild: discord.Guild, week_key: Optional[str] = None) -> Tuple[str, List[str], List[str]]:
+        cfg = self.get_guild_cfg(guild.id)
+        role_id = cfg.get("remind_role_id")
+        if not role_id:
+            return "No reminder role is set yet. Run `/schedule role @Role` first.", [], []
+
+        wk = week_key or self.latest_week_key(guild.id)
+        if not wk or wk not in self.data["weeks"]:
+            return "No active weekly availability sheet found. Run `/schedule create` first.", [], []
+
+        role = guild.get_role(int(role_id))
+        if not role:
+            return "The configured reminder role was deleted. Set a new one with `/schedule role @Role`.", [], []
+
+        if self.bot.intents.members and not guild.chunked:
+            try:
+                await guild.chunk(cache=True)
+            except Exception:
+                pass
+
+        week = self.data["weeks"][wk]
+        responses = week.get("responses", {})
+        responded_uids = {
+            int(uid) for uid, r in responses.items()
+            if r.get("unavailable") or r.get("days") or r.get("late_days")
+        }
+
+        missing_members = [m for m in role.members if not m.bot and m.id not in responded_uids]
+        if not missing_members:
+            return f"Everyone in {role.mention} has already submitted availability for **{format_week_range(week['week_start'])}**!", [], []
+
+        rng = format_week_range(week["week_start"])
+        t_start, t_end, _ = get_club_hours_timestamps(week["week_start"])
+        jump_url = f"https://discord.com/channels/{week['guild_id']}/{week['channel_id']}/{week['message_id']}"
+
+        embed = discord.Embed(
+            title=f"Weekly Availability Reminder · {rng}",
+            description=(
+                "Please submit your availability for this week so management can build the matchday lineups.\n\n"
+                f"**Club Hours:** 8:00–11:00 PM EST (<t:{t_start}:t>–<t:{t_end}:t> your time)\n"
+                "Tap **Set My Availability** below to pick full days or custom/late time ranges right here."
+            ),
+            color=GOLD_COLOR,
+        )
+        if guild.icon:
+            embed.set_author(name="NEXUS ROYALS FC", icon_url=guild.icon.url)
+
+        sent_mentions: List[str] = []
+        failed_mentions: List[str] = []
+
+        for member in missing_members:
+            view = discord.ui.View(timeout=None)
+            view.add_item(
+                discord.ui.Button(
+                    label="Set My Availability",
+                    style=discord.ButtonStyle.primary,
+                    custom_id=f"nrfc_avail_dm:{wk}",
+                )
+            )
+            view.add_item(discord.ui.Button(label="View Sheet", style=discord.ButtonStyle.link, url=jump_url))
+            try:
+                await member.send(embed=embed, view=view)
+                sent_mentions.append(member.mention)
+            except Exception:
+                failed_mentions.append(member.mention)
+
+        lines = []
+        if sent_mentions:
+            lines.append(f"Reminder DMs sent (**{len(sent_mentions)}**): {', '.join(sent_mentions)}")
+        if failed_mentions:
+            lines.append(f"Could not DM (DMs disabled): {', '.join(failed_mentions)}")
+        return "\n".join(lines), sent_mentions, failed_mentions
+
     @commands.Cog.listener()
     async def on_interaction(self, interaction: discord.Interaction):
         if interaction.type != discord.InteractionType.component:
@@ -635,14 +1083,9 @@ class AvailabilityCog(commands.Cog):
             return
         await self.open_picker(interaction, week_key)
 
-    # --- Auto-Post Every Sunday at 12:00 PM EST ---
     @tasks.loop(minutes=5)
-    async def weekly_auto_post_loop(self) -> None:
+    async def weekly_automation_loop(self) -> None:
         now = datetime.now(CLUB_TZ)
-        if now.weekday() != 6 or now.hour < 12:
-            return
-
-        next_monday = (now + timedelta(days=1)).strftime("%Y-%m-%d")
         guild_ids: Set[int] = {DEFAULT_GUILD_ID}
         for gid_str in self.data["config"].keys():
             try:
@@ -650,25 +1093,50 @@ class AvailabilityCog(commands.Cog):
             except ValueError:
                 pass
 
-        for gid in guild_ids:
-            if self.data["auto_posted"].get(str(gid)) == next_monday:
-                continue
-            cfg = self.get_guild_cfg(gid)
-            cid = cfg.get("channel_id")
-            if not cid:
-                continue
-            channel = self.bot.get_channel(int(cid))
-            if channel is None:
-                try:
-                    channel = await self.bot.fetch_channel(int(cid))
-                except Exception:
+        if now.weekday() == 6 and now.hour >= 12:
+            next_monday = (now + timedelta(days=1)).strftime("%Y-%m-%d")
+            for gid in guild_ids:
+                if self.data["auto_posted"].get(str(gid)) == next_monday:
                     continue
-            try:
-                await self.post_week_sheet(gid, channel, next_monday)
-                self.data["auto_posted"][str(gid)] = next_monday
-                self.save_data()
-            except Exception as e:
-                print(f"[Availability] Auto-post failed for guild {gid}: {e}", flush=True)
+                cfg = self.get_guild_cfg(gid)
+                cid = cfg.get("channel_id")
+                if not cid:
+                    continue
+                channel = self.bot.get_channel(int(cid))
+                if channel is None:
+                    try:
+                        channel = await self.bot.fetch_channel(int(cid))
+                    except Exception:
+                        continue
+                try:
+                    await self.post_week_sheet(gid, channel, next_monday)
+                    self.data["auto_posted"][str(gid)] = next_monday
+                    self.save_data()
+                    print(f"[Schedule] Auto-posted week {next_monday} in guild {gid}", flush=True)
+                except Exception as e:
+                    print(f"[Schedule] Auto-post failed for guild {gid}: {e}", flush=True)
+
+        if now.weekday() == 0 and now.hour >= 12:
+            this_monday = now.strftime("%Y-%m-%d")
+            for gid in guild_ids:
+                if self.data["auto_reminded"].get(str(gid)) == this_monday:
+                    continue
+                guild = self.bot.get_guild(gid)
+                if not guild:
+                    continue
+                cfg = self.get_guild_cfg(gid)
+                if not cfg.get("remind_role_id"):
+                    continue
+                wk = f"{gid}:{this_monday}"
+                if wk not in self.data["weeks"]:
+                    continue
+                try:
+                    _, sent, _ = await self.send_non_responder_dms(guild, week_key=wk)
+                    self.data["auto_reminded"][str(gid)] = this_monday
+                    self.save_data()
+                    print(f"[Schedule] Monday auto-remind sent {len(sent)} DMs in {guild.name}", flush=True)
+                except Exception as e:
+                    print(f"[Schedule] Monday auto-remind failed in {guild.name}: {e}", flush=True)
 
         cutoff = (now - timedelta(days=28)).strftime("%Y-%m-%d")
         old_keys = [wk for wk, info in self.data["weeks"].items() if info.get("week_start", "") < cutoff]
@@ -677,14 +1145,11 @@ class AvailabilityCog(commands.Cog):
                 self.data["weeks"].pop(wk, None)
             self.save_data()
 
-    @weekly_auto_post_loop.before_loop
-    async def before_auto_post(self) -> None:
+    @weekly_automation_loop.before_loop
+    async def before_auto_loop(self) -> None:
         await self.bot.wait_until_ready()
 
-    # --- Slash Commands ---
-
-    @avail_group.command(name="test", description="Preview the weekly availability card & toggle buttons privately (mobile & PC test)")
-    async def avail_test(self, interaction: discord.Interaction):
+    async def open_test_preview(self, interaction: discord.Interaction) -> None:
         if not isinstance(interaction.user, discord.Member):
             await interaction.response.send_message("Run this inside a server channel.", ephemeral=True)
             return
@@ -692,32 +1157,17 @@ class AvailabilityCog(commands.Cog):
         sandbox_view = SandboxTestCardView(week_start, interaction.guild, interaction.user)
         embed = render_week_embed(week_start, sandbox_view.sample_responses, interaction.guild, is_test=True)
         await interaction.response.send_message(
-            content="Private interactive preview — tap **Set My Availability** below to test the day buttons:",
+            content="Private preview — tap **Set My Availability** then **Late / Sub Only** to test the time range dropdown:",
             embed=embed,
             view=sandbox_view,
             ephemeral=True,
         )
 
-    @avail_group.command(name="check", description="Quick hidden glance of everyone available on a selected day")
-    @app_commands.describe(day="Pick a day to inspect (defaults to Today in EST)")
-    @app_commands.choices(
-        day=[
-            app_commands.Choice(name="Today (EST)", value="today"),
-            app_commands.Choice(name="Tomorrow (EST)", value="tomorrow"),
-            app_commands.Choice(name="Monday", value="0"),
-            app_commands.Choice(name="Tuesday", value="1"),
-            app_commands.Choice(name="Wednesday", value="2"),
-            app_commands.Choice(name="Thursday", value="3"),
-            app_commands.Choice(name="Friday", value="4"),
-            app_commands.Choice(name="Saturday", value="5"),
-            app_commands.Choice(name="Sunday", value="6"),
-        ]
-    )
-    async def avail_check(self, interaction: discord.Interaction, day: app_commands.Choice[str] = None):
+    async def open_quick_glance(self, interaction: discord.Interaction, choice_val: str = "today") -> None:
         week_key = self.latest_week_key(interaction.guild_id)
         if not week_key:
             await interaction.response.send_message(
-                "No live weekly availability sheet posted yet. Run `/availability test` to preview or `/availability create` to post.",
+                "No live weekly availability sheet posted yet. Run `/schedule test` to preview or `/schedule create` to post.",
                 ephemeral=True,
             )
             return
@@ -726,7 +1176,6 @@ class AvailabilityCog(commands.Cog):
         days_info = get_week_dates(week["week_start"])
         isos = [d[0] for d in days_info]
         now_est = datetime.now(CLUB_TZ)
-        choice_val = day.value if day else "today"
 
         if choice_val == "today":
             target_iso = now_est.strftime("%Y-%m-%d")
@@ -742,7 +1191,63 @@ class AvailabilityCog(commands.Cog):
         view = QuickGlanceDayView(self, week_key, target_iso, interaction.guild)
         await interaction.response.send_message(embed=view.build_embed(), view=view, ephemeral=True)
 
-    @avail_group.command(name="create", description="Post a live weekly availability sheet now")
+    async def build_status_text(self, guild: discord.Guild) -> str:
+        cfg = self.get_guild_cfg(guild.id)
+        cid = cfg.get("channel_id")
+        rid = cfg.get("remind_role_id")
+        week_key = self.latest_week_key(guild.id)
+
+        lines = [
+            f"**Auto-Post:** Every Sunday 12:00 PM EST → {f'<#{cid}>' if cid else 'Not set'}",
+            f"**Auto-Remind:** Every Monday 12:00 PM EST → {f'<@&{rid}>' if rid else 'Disabled (run `/schedule role`)'}",
+        ]
+
+        if week_key:
+            week = self.data["weeks"][week_key]
+            responses = week.get("responses", {})
+            responded_uids = {
+                int(uid) for uid, r in responses.items()
+                if r.get("unavailable") or r.get("days") or r.get("late_days")
+            }
+            lines.append(f"**Active Week:** {format_week_range(week['week_start'])} (`{len(responded_uids)}` responded)")
+            if rid:
+                role = guild.get_role(int(rid))
+                if role:
+                    if self.bot.intents.members and not guild.chunked:
+                        try:
+                            await guild.chunk(cache=True)
+                        except Exception:
+                            pass
+                    missing = [m.mention for m in role.members if not m.bot and m.id not in responded_uids]
+                    lines.append(f"**Waiting On ({len(missing)}):** {', '.join(missing) if missing else 'Everyone responded!'}")
+        else:
+            lines.append("**Active Week:** None yet (run `/schedule create`)")
+        return "\n".join(lines)
+
+    # --- Slash Commands: /schedule ... ---
+    @schedule_group.command(name="test", description="Preview the weekly calendar & time-range dropdown privately")
+    async def schedule_test(self, interaction: discord.Interaction):
+        await self.open_test_preview(interaction)
+
+    @schedule_group.command(name="check", description="Private quick-glance of available players (+ exact time ranges)")
+    @app_commands.describe(day="Pick a day to inspect (defaults to Today in EST)")
+    @app_commands.choices(
+        day=[
+            app_commands.Choice(name="Today (EST)", value="today"),
+            app_commands.Choice(name="Tomorrow (EST)", value="tomorrow"),
+            app_commands.Choice(name="Monday", value="0"),
+            app_commands.Choice(name="Tuesday", value="1"),
+            app_commands.Choice(name="Wednesday", value="2"),
+            app_commands.Choice(name="Thursday", value="3"),
+            app_commands.Choice(name="Friday", value="4"),
+            app_commands.Choice(name="Saturday", value="5"),
+            app_commands.Choice(name="Sunday", value="6"),
+        ]
+    )
+    async def schedule_check(self, interaction: discord.Interaction, day: app_commands.Choice[str] = None):
+        await self.open_quick_glance(interaction, day.value if day else "today")
+
+    @schedule_group.command(name="create", description="Post a live weekly availability sheet now")
     @app_commands.describe(
         week="Which Monday–Sunday week to post",
         channel="Channel to post in (defaults to #teamsheet-rsvp)",
@@ -753,7 +1258,7 @@ class AvailabilityCog(commands.Cog):
             app_commands.Choice(name="Next Week (Mon–Sun)", value="next"),
         ]
     )
-    async def avail_create(
+    async def schedule_create(
         self,
         interaction: discord.Interaction,
         week: app_commands.Choice[str] = None,
@@ -765,10 +1270,8 @@ class AvailabilityCog(commands.Cog):
 
         cfg = self.get_guild_cfg(interaction.guild_id)
         target_channel = channel
-        if target_channel is None:
-            default_cid = cfg.get("channel_id")
-            if default_cid:
-                target_channel = interaction.guild.get_channel(int(default_cid))
+        if target_channel is None and cfg.get("channel_id"):
+            target_channel = interaction.guild.get_channel(int(cfg["channel_id"]))
         if target_channel is None:
             target_channel = interaction.channel
 
@@ -781,9 +1284,9 @@ class AvailabilityCog(commands.Cog):
             ephemeral=True,
         )
 
-    @avail_group.command(name="role", description="Set the role used for non-responder availability reminder DMs")
+    @schedule_group.command(name="role", description="Set the role used for non-responder availability reminder DMs")
     @app_commands.describe(role="Role whose members receive availability reminders if they haven't responded")
-    async def avail_role(self, interaction: discord.Interaction, role: discord.Role):
+    async def schedule_role(self, interaction: discord.Interaction, role: discord.Role):
         cfg = self.get_guild_cfg(interaction.guild_id)
         cfg["remind_role_id"] = role.id
         self.save_data()
@@ -795,129 +1298,21 @@ class AvailabilityCog(commands.Cog):
                 pass
         count = sum(1 for m in role.members if not m.bot)
         await interaction.response.send_message(
-            f"Saved {role.mention} (**{count}** members) for `/availability remind` non-responder DMs.",
+            f"Saved {role.mention} (**{count}** members) for manual & Monday 12 PM EST non-responder DMs.",
             ephemeral=True,
         )
 
-    @avail_group.command(name="remind", description="DM only players in the configured role who haven't submitted availability yet")
-    async def avail_remind(self, interaction: discord.Interaction):
+    @schedule_group.command(name="remind", description="DM only players in the configured role who haven't submitted yet")
+    async def schedule_remind(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
-        cfg = self.get_guild_cfg(interaction.guild_id)
-        role_id = cfg.get("remind_role_id")
-        if not role_id:
-            await interaction.followup.send("No reminder role is set yet. Run `/availability role @Role` first.", ephemeral=True)
-            return
+        report, _, _ = await self.send_non_responder_dms(interaction.guild)
+        await interaction.followup.send(report, ephemeral=True)
 
-        week_key = self.latest_week_key(interaction.guild_id)
-        if not week_key:
-            await interaction.followup.send("No active weekly availability sheet found. Run `/availability create` first.", ephemeral=True)
-            return
-
-        role = interaction.guild.get_role(int(role_id))
-        if not role:
-            await interaction.followup.send("The configured reminder role was deleted. Set a new one with `/availability role @Role`.", ephemeral=True)
-            return
-
-        if self.bot.intents.members and not interaction.guild.chunked:
-            try:
-                await interaction.guild.chunk(cache=True)
-            except Exception:
-                pass
-
-        week = self.data["weeks"][week_key]
-        responses = week.get("responses", {})
-        responded_uids = {int(uid) for uid, r in responses.items() if r.get("unavailable") or r.get("days")}
-
-        missing_members = [m for m in role.members if not m.bot and m.id not in responded_uids]
-        if not missing_members:
-            await interaction.followup.send(
-                f"Everyone in {role.mention} has already submitted their availability for **{format_week_range(week['week_start'])}**!",
-                ephemeral=True,
-            )
-            return
-
-        rng = format_week_range(week["week_start"])
-        t_start, t_end = get_club_hours_timestamps(week["week_start"])
-        jump_url = f"https://discord.com/channels/{week['guild_id']}/{week['channel_id']}/{week['message_id']}"
-
-        embed = discord.Embed(
-            title=f"Weekly Availability Reminder · {rng}",
-            description=(
-                "Please submit your availability for this week so management can build the matchday lineups.\n\n"
-                f"**Club Hours:** 8:00 PM – 11:00 PM EST (<t:{t_start}:t> – <t:{t_end}:t> your time)\n"
-                "Tap **Set My Availability** below to select your days right here."
-            ),
-            color=GOLD_COLOR,
-        )
-        if interaction.guild.icon:
-            embed.set_author(name="NEXUS ROYALS FC", icon_url=interaction.guild.icon.url)
-
-        sent_mentions: List[str] = []
-        failed_mentions: List[str] = []
-
-        for member in missing_members:
-            view = discord.ui.View(timeout=None)
-            view.add_item(
-                discord.ui.Button(
-                    label="Set My Availability",
-                    style=discord.ButtonStyle.primary,
-                    custom_id=f"nrfc_avail_dm:{week_key}",
-                )
-            )
-            view.add_item(discord.ui.Button(label="View Sheet", style=discord.ButtonStyle.link, url=jump_url))
-            try:
-                await member.send(embed=embed, view=view)
-                sent_mentions.append(member.mention)
-            except Exception:
-                failed_mentions.append(member.mention)
-
-        lines = []
-        if sent_mentions:
-            lines.append(f"Reminder DMs sent (**{len(sent_mentions)}**): {', '.join(sent_mentions)}")
-        if failed_mentions:
-            lines.append(f"Could not DM (DMs disabled): {', '.join(failed_mentions)}")
-        await interaction.followup.send("\n".join(lines), ephemeral=True)
-
-    @avail_group.command(name="status", description="Check auto-post channel, reminder role, and non-responders")
-    async def avail_status(self, interaction: discord.Interaction):
-        cfg = self.get_guild_cfg(interaction.guild_id)
-        cid = cfg.get("channel_id")
-        rid = cfg.get("remind_role_id")
-        week_key = self.latest_week_key(interaction.guild_id)
-
-        lines = [
-            f"**Auto-Post Schedule:** Every Sunday at 12:00 PM EST → {f'<#{cid}>' if cid else 'Not set'}",
-            f"**Reminder Role:** {f'<@&{rid}>' if rid else 'Not set (run `/availability role`)'}",
-        ]
-
-        if week_key:
-            week = self.data["weeks"][week_key]
-            responses = week.get("responses", {})
-            responded_uids = {int(uid) for uid, r in responses.items() if r.get("unavailable") or r.get("days")}
-            lines.append(f"**Active Week:** {format_week_range(week['week_start'])} (`{len(responded_uids)}` responded)")
-            if rid:
-                role = interaction.guild.get_role(int(rid))
-                if role:
-                    if self.bot.intents.members and not interaction.guild.chunked:
-                        try:
-                            await interaction.guild.chunk(cache=True)
-                        except Exception:
-                            pass
-                    missing = [m.mention for m in role.members if not m.bot and m.id not in responded_uids]
-                    lines.append(f"**Waiting On ({len(missing)}):** {', '.join(missing) if missing else 'Everyone responded!'}")
-        else:
-            lines.append("**Active Week:** None yet (run `/availability create`)")
-
-        await interaction.response.send_message("\n".join(lines), ephemeral=True)
+    @schedule_group.command(name="status", description="Check auto-post channel, Monday auto-remind role, and non-responders")
+    async def schedule_status(self, interaction: discord.Interaction):
+        txt = await self.build_status_text(interaction.guild)
+        await interaction.response.send_message(txt, ephemeral=True)
 
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(AvailabilityCog(bot))
-    for guild in bot.guilds:
-        try:
-            bot.tree.copy_global_to(guild=guild)
-            synced = await bot.tree.sync(guild=guild)
-            names = [c.name for c in synced]
-            print(f"[NRFC] Synced {len(synced)} commands to {guild.name}: {names}", flush=True)
-        except Exception as e:
-            print(f"[NRFC] Guild sync failed for {guild.name}: {e}", flush=True)

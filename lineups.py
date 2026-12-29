@@ -41,7 +41,6 @@ FONT_URLS = {
     "Roboto-Medium.ttf": "https://github.com/googlefonts/roboto/raw/main/src/hinted/Roboto-Medium.ttf",
 }
 
-# Mobile-first coordinates tuned for 1260x1240 canvas and 144px avatars
 FORMATIONS: Dict[str, List[Tuple[str, float, float]]] = {
     "3-5-2": [
         ("LS", 0.30, 0.00),
@@ -136,7 +135,6 @@ FORMATIONS: Dict[str, List[Tuple[str, float, float]]] = {
     ],
 }
 
-# Stadium Palette
 GOLD = (212, 175, 55)
 GOLD_LIGHT = (248, 222, 132)
 OBSIDIAN = (11, 14, 19)
@@ -145,9 +143,9 @@ TURF_LIGHT = (23, 106, 60)
 LINE_WHITE = (242, 252, 245, 215)
 
 STATUS_COLORS = {
-    "pending": (218, 178, 52),     # Royal Gold
-    "checked_in": (34, 204, 98),   # Bright Emerald
-    "sub_out": (242, 70, 70),      # Bright Crimson
+    "pending": (218, 178, 52),
+    "checked_in": (34, 204, 98),
+    "sub_out": (242, 70, 70),
 }
 
 PILL_BG = {
@@ -162,17 +160,31 @@ POS_TEXT_COLOR = {
     "sub_out": (255, 166, 166, 255),
 }
 
+_SHORT_AVAIL_TIMES = {
+    "20:00-21:00": "8–9 PM",
+    "20:00-21:30": "8–9:30 PM",
+    "20:00-22:00": "8–10 PM",
+    "20:30-23:00": "8:30–11 PM",
+    "21:00-23:00": "9–11 PM",
+    "21:30-23:00": "9:30–11 PM",
+    "22:00-23:00": "10–11 PM",
+    "21:30+": "9:30 PM+",
+    "sub_only": "Sub Only",
+}
+
 
 # ==============================================================================
-# HELPERS: EST DATES/TIMES, MODAL PARSING & FONTS
+# HELPERS: EST DATES/TIMES, MODAL PARSING, AVAILABILITY LINK & FONTS
 # ==============================================================================
 
 def build_day_option_dicts(selected_date: Optional[str] = None) -> List[dict]:
     now = datetime.now(CLUB_TZ)
     options: List[dict] = []
+    seen: Set[str] = set()
     for offset in range(14):
         dt = now + timedelta(days=offset)
         val = dt.strftime("%Y-%m-%d")
+        seen.add(val)
         weekday = dt.strftime("%A")
         short_date = dt.strftime("%b %d")
         if offset == 0:
@@ -183,6 +195,16 @@ def build_day_option_dicts(selected_date: Optional[str] = None) -> List[dict]:
             label = f"{weekday} — {short_date}"
         is_def = (val == selected_date) if selected_date else (offset == 0)
         options.append({"label": label, "value": val, "default": is_def})
+
+    if selected_date and selected_date not in seen:
+        try:
+            dt = datetime.strptime(selected_date, "%Y-%m-%d").replace(tzinfo=CLUB_TZ)
+            label = f"{dt.strftime('%A')} — {dt.strftime('%b %d')}"
+            for opt in options:
+                opt["default"] = False
+            options = [{"label": label, "value": selected_date, "default": True}] + options[:13]
+        except Exception:
+            pass
     return options
 
 
@@ -224,6 +246,62 @@ def extract_modal_values(components: list) -> Dict[str, str]:
             elif "values" in item and item["values"]:
                 out[cid] = str(item["values"][0])
     return out
+
+
+def get_day_availability_breakdown(
+    guild_id: int,
+    kickoff_ts: int,
+) -> Tuple[str, List[Tuple[int, str]], List[Tuple[int, str]], List[str]]:
+    dt = datetime.fromtimestamp(kickoff_ts, tz=CLUB_TZ)
+    day_iso = dt.strftime("%Y-%m-%d")
+    day_label = dt.strftime("%a, %b %d")
+    avail_path = Path("availability_data.json")
+    if not avail_path.exists():
+        return day_label, [], [], []
+    try:
+        raw = json.loads(avail_path.read_text(encoding="utf-8"))
+    except Exception:
+        return day_label, [], [], []
+
+    avail_found: Dict[int, str] = {}
+    late_found: Dict[int, str] = {}
+    unavail_found: Set[str] = set()
+    for week in raw.get("weeks", {}).values():
+        if int(week.get("guild_id", 0)) != int(guild_id):
+            continue
+        week_isos = [
+            (datetime.strptime(week["week_start"], "%Y-%m-%d") + timedelta(days=i)).strftime("%Y-%m-%d")
+            for i in range(7)
+        ]
+        if day_iso not in week_isos:
+            continue
+        for uid_str, resp in week.get("responses", {}).items():
+            if resp.get("unavailable"):
+                unavail_found.add(resp.get("name", "Player"))
+            elif day_iso in resp.get("days", []):
+                avail_found[int(uid_str)] = resp.get("name", "Player")
+            elif day_iso in resp.get("late_days", []):
+                tcode = resp.get("late_times", {}).get(day_iso, "21:30+")
+                tshort = _SHORT_AVAIL_TIMES.get(tcode, "9:30 PM+")
+                late_found[int(uid_str)] = f"{resp.get('name', 'Player')} ({tshort})"
+
+    ordered_full = sorted(avail_found.items(), key=lambda x: x[1].lower())
+    ordered_late = sorted(late_found.items(), key=lambda x: x[1].lower())
+    return day_label, ordered_full, ordered_late, sorted(unavail_found, key=lambda s: s.lower())
+
+
+def format_dm_report(sent_entries: List[Tuple[str, int]], failed_uids: List[int], prefix: str = "Check-in DMs") -> str:
+    lines: List[str] = []
+    if sent_entries:
+        formatted = ", ".join(
+            f"**{pos}** <@{uid}>" if pos != "SUB" else f"<@{uid}> (Sub)"
+            for pos, uid in sent_entries
+        )
+        lines.append(f"{prefix} sent (**{len(sent_entries)}**): {formatted}")
+    if failed_uids:
+        failed_txt = ", ".join(f"<@{uid}>" for uid in failed_uids)
+        lines.append(f"Could not DM (DMs disabled): {failed_txt}")
+    return "\n".join(lines)
 
 
 async def ensure_fonts() -> None:
@@ -469,7 +547,7 @@ def render_pitch_sync(
 
 
 # ==============================================================================
-# PUBLIC TEAM SHEET VIEW (LOCKS AUTOMATICALLY 30 MIN AFTER KICKOFF)
+# PUBLIC TEAM SHEET VIEW & DM VIEW
 # ==============================================================================
 
 class LineupPublicView(discord.ui.View):
@@ -529,54 +607,6 @@ def build_dm_action_view(
     return view
 
 
-
-def get_day_availability_breakdown(guild_id: int, kickoff_ts: int) -> Tuple[str, List[Tuple[int, str]], List[str]]:
-    dt = datetime.fromtimestamp(kickoff_ts, tz=CLUB_TZ)
-    day_iso = dt.strftime("%Y-%m-%d")
-    day_label = dt.strftime("%a, %b %d")
-    avail_path = Path("availability_data.json")
-    if not avail_path.exists():
-        return day_label, [], []
-    try:
-        raw = json.loads(avail_path.read_text(encoding="utf-8"))
-    except Exception:
-        return day_label, [], []
-
-    avail_found: Dict[int, str] = {}
-    unavail_found: Set[str] = set()
-    for week in raw.get("weeks", {}).values():
-        if int(week.get("guild_id", 0)) != int(guild_id):
-            continue
-        week_isos = [
-            (datetime.strptime(week["week_start"], "%Y-%m-%d") + timedelta(days=i)).strftime("%Y-%m-%d")
-            for i in range(7)
-        ]
-        if day_iso not in week_isos:
-            continue
-        for uid_str, resp in week.get("responses", {}).items():
-            if resp.get("unavailable"):
-                unavail_found.add(resp.get("name", "Player"))
-            elif day_iso in resp.get("days", []):
-                avail_found[int(uid_str)] = resp.get("name", "Player")
-
-    ordered = sorted(avail_found.items(), key=lambda x: x[1].lower())
-    return day_label, ordered, sorted(unavail_found, key=lambda s: s.lower())
-
-
-def format_dm_report(sent_entries: List[Tuple[str, int]], failed_uids: List[int], prefix: str = "Check-in DMs") -> str:
-    lines: List[str] = []
-    if sent_entries:
-        formatted = ", ".join(
-            f"**{pos}** <@{uid}>" if pos != "SUB" else f"<@{uid}> (Sub)"
-            for pos, uid in sent_entries
-        )
-        lines.append(f"{prefix} sent (**{len(sent_entries)}**): {formatted}")
-    if failed_uids:
-        failed_txt = ", ".join(f"<@{uid}>" for uid in failed_uids)
-        lines.append(f"Could not DM (DMs disabled): {failed_txt}")
-    return "\n".join(lines)
-
-
 # ==============================================================================
 # SQUAD BUILDER (STAFF EPHEMERAL PANEL)
 # ==============================================================================
@@ -606,13 +636,20 @@ class LineupBuilderView(discord.ui.View):
             f"<t:{data['kickoff_ts']}:F> (<t:{data['kickoff_ts']}:R>)\n"
             f"Formation: **{data['formation']}**  ·  **{data.get('match_type', DEFAULT_MATCH_TYPE)}**"
         )
-        day_label, avail_list, _ = get_day_availability_breakdown(data["guild_id"], data["kickoff_ts"])
+
+        day_label, avail_list, late_list, _ = get_day_availability_breakdown(data["guild_id"], data["kickoff_ts"])
         picked_uids = {int(s["user_id"]) for s in data["slots"].values() if s and s.get("user_id")}
-        if avail_list:
-            avail_names = [f"~~{nm}~~" if uid in picked_uids else nm for uid, nm in avail_list]
-            avail_line = f"\n**Available {day_label} ({len(avail_list)}):** " + ", ".join(avail_names)
+        if avail_list or late_list:
+            parts = []
+            if avail_list:
+                avail_names = [f"~~{nm}~~" if uid in picked_uids else nm for uid, nm in avail_list]
+                parts.append(f"**Available {day_label} ({len(avail_list)}):** " + ", ".join(avail_names))
+            if late_list:
+                late_names = [f"~~{nm}~~" if uid in picked_uids else nm for uid, nm in late_list]
+                parts.append("**Partial / Late:** " + ", ".join(late_names))
+            avail_line = "\n" + "  ·  ".join(parts)
         else:
-            avail_line = f"\n**Available {day_label}:** *No responses yet*"
+            avail_line = f"\n**Available {day_label}:** *No schedule responses yet*"
 
         embed = discord.Embed(
             description=(
@@ -631,7 +668,6 @@ class LineupBuilderView(discord.ui.View):
         positions = [p[0] for p in FORMATIONS[data["formation"]]]
         filled = sum(1 for p in positions if data["slots"].get(p))
 
-        # Row 0: Position Dropdown
         pos_opts = []
         for p in positions:
             slot = data["slots"].get(p)
@@ -646,7 +682,6 @@ class LineupBuilderView(discord.ui.View):
         pos_sel.callback = self._on_pos
         self.add_item(pos_sel)
 
-        # Row 1: Searchable Discord Member Picker
         user_sel = discord.ui.UserSelect(
             placeholder=f"Assign Player to {self.selected_pos}...",
             min_values=1,
@@ -656,7 +691,6 @@ class LineupBuilderView(discord.ui.View):
         user_sel.callback = self._on_assign_user
         self.add_item(user_sel)
 
-        # Row 2: Multi-Channel Post Dropdown
         ch_sel = discord.ui.ChannelSelect(
             placeholder="Post to Multiple Channels (Auto-DMs Squad)...",
             channel_types=[discord.ChannelType.text, discord.ChannelType.news],
@@ -667,16 +701,15 @@ class LineupBuilderView(discord.ui.View):
         ch_sel.callback = self._on_post_channels
         self.add_item(ch_sel)
 
-        # Row 3: Primary Action Row
         btn_post_here = discord.ui.Button(label="Post Here", style=discord.ButtonStyle.primary, row=3)
         btn_post_here.callback = self._on_post_here
         self.add_item(btn_post_here)
 
-        btn_dm = discord.ui.Button(label="Re-DM Squad", style=discord.ButtonStyle.success, row=3)
+        btn_dm = discord.ui.Button(label="DM Squad", style=discord.ButtonStyle.success, row=3)
         btn_dm.callback = self._on_dm_squad
         self.add_item(btn_dm)
 
-        btn_edit = discord.ui.Button(label="Edit Match", style=discord.ButtonStyle.secondary, row=3)
+        btn_edit = discord.ui.Button(label="Edit", style=discord.ButtonStyle.secondary, row=3)
         btn_edit.callback = self._on_edit_details
         self.add_item(btn_edit)
 
@@ -684,7 +717,6 @@ class LineupBuilderView(discord.ui.View):
         btn_avail.callback = self._on_quick_avail
         self.add_item(btn_avail)
 
-        # Row 4: Secondary Action Row
         btn_remove = discord.ui.Button(label=f"Clear {self.selected_pos}", style=discord.ButtonStyle.danger, row=4)
         btn_remove.callback = self._on_remove
         self.add_item(btn_remove)
@@ -762,7 +794,6 @@ class LineupBuilderView(discord.ui.View):
         await self._refresh_builder(interaction, regenerate_img=True)
 
         notes: List[str] = []
-
         if is_live and uid not in notified:
             sent_entries, failed_uids = await self.cog.send_squad_dms(
                 self.lineup_id,
@@ -780,7 +811,7 @@ class LineupBuilderView(discord.ui.View):
                 interaction=interaction,
             )
             notes.append(
-                f"Rotation update DM queued for <@{replaced_uid}> (`{assigned_pos}`) in 20s *(cancels automatically if reassigned)*."
+                f"Rotation update DM queued for <@{replaced_uid}> (`{assigned_pos}`) in 20s *(cancels if reassigned)*."
             )
 
         if notes:
@@ -925,10 +956,12 @@ class LineupBuilderView(discord.ui.View):
 
     async def _on_quick_avail(self, interaction: discord.Interaction):
         data = self.cog.lineups[self.lineup_id]
-        day_label, avail_list, unavail_list = get_day_availability_breakdown(data["guild_id"], data["kickoff_ts"])
+        day_label, avail_list, late_list, unavail_list = get_day_availability_breakdown(
+            data["guild_id"], data["kickoff_ts"]
+        )
         picked_uids = {int(s["user_id"]): pos for pos, s in data["slots"].items() if s and s.get("user_id")}
 
-        if not avail_list and not unavail_list:
+        if not avail_list and not late_list and not unavail_list:
             await interaction.response.send_message(
                 f"No weekly availability responses found yet for **{day_label}**.",
                 ephemeral=True,
@@ -937,9 +970,12 @@ class LineupBuilderView(discord.ui.View):
 
         free_lines = [f"• **{nm}** (<@{uid}>)" for uid, nm in avail_list if uid not in picked_uids]
         in_xi_lines = [f"• **{nm}** — `{picked_uids[uid]}`" for uid, nm in avail_list if uid in picked_uids]
+        late_lines = [f"• **{nm}** (<@{uid}>)" for uid, nm in late_list if uid not in picked_uids]
 
-        parts = [f"**Available & Not Picked Yet ({len(free_lines)})**"]
-        parts.append("\n".join(free_lines) if free_lines else "*Everyone available is already in the XI*")
+        parts = [f"**Full Window & Not Picked Yet ({len(free_lines)})**"]
+        parts.append("\n".join(free_lines) if free_lines else "*Everyone available full-window is already in the XI*")
+        if late_lines:
+            parts.extend(["", f"**Partial / Late / Sub Only ({len(late_lines)})**", "\n".join(late_lines)])
         if in_xi_lines:
             parts.extend(["", f"**Already in Starting XI ({len(in_xi_lines)})**", "\n".join(in_xi_lines)])
         if unavail_list:
@@ -950,7 +986,7 @@ class LineupBuilderView(discord.ui.View):
 
     async def _on_done(self, interaction: discord.Interaction):
         await interaction.response.edit_message(
-            content="Squad Builder closed. Run `/edit lineup` (or right-click / long-press a sheet -> **Apps** -> **Edit Team Sheet**) anytime.",
+            content="Squad Builder closed. Run `/lineup edit` (or `/nrfc`) anytime to reopen.",
             embed=None,
             attachments=[],
             view=None,
@@ -958,28 +994,13 @@ class LineupBuilderView(discord.ui.View):
 
 
 # ==============================================================================
-# MAIN LINEUPS COG (/create lineup, /edit lineup, /remind lineup, /staff ...)
+# MAIN LINEUPS COG (/lineup create, /lineup edit, /lineup remind)
 # ==============================================================================
 
 class LineupsCog(commands.Cog):
-    create_group = app_commands.Group(
-        name="create",
-        description="Create Nexus Royals FC team sheets",
-        default_permissions=discord.Permissions(manage_messages=True),
-    )
-    edit_group = app_commands.Group(
-        name="edit",
-        description="Edit Nexus Royals FC team sheets",
-        default_permissions=discord.Permissions(manage_messages=True),
-    )
-    remind_group = app_commands.Group(
-        name="remind",
-        description="Send Nexus Royals FC lineup reminders",
-        default_permissions=discord.Permissions(manage_messages=True),
-    )
-    staff_group = app_commands.Group(
-        name="staff",
-        description="Configure Admin & Management roles for lineup alerts and warnings",
+    lineup_group = app_commands.Group(
+        name="lineup",
+        description="Create, edit, and send reminders for Nexus Royals FC team sheets",
         default_permissions=discord.Permissions(manage_messages=True),
     )
 
@@ -1009,7 +1030,6 @@ class LineupsCog(commands.Cog):
         self.reminder_loop.cancel()
         self.bot.tree.remove_command(self.ctx_menu.name, type=self.ctx_menu.type)
 
-    # --- Persistence ---
     def load_data(self) -> None:
         if DATA_FILE.exists():
             try:
@@ -1058,8 +1078,12 @@ class LineupsCog(commands.Cog):
             recipients.discard(exclude_uid)
         return recipients
 
-    # --- Native Modal Form ---
-    async def open_details_modal(self, interaction: discord.Interaction, lineup_id: Optional[str] = None) -> None:
+    async def open_details_modal(
+        self,
+        interaction: discord.Interaction,
+        lineup_id: Optional[str] = None,
+        default_date: Optional[str] = None,
+    ) -> None:
         is_edit = lineup_id is not None and lineup_id in self.lineups
         if is_edit:
             data = self.lineups[lineup_id]
@@ -1077,7 +1101,7 @@ class LineupsCog(commands.Cog):
             cur_title = ""
             cur_type = DEFAULT_MATCH_TYPE
             cur_form = DEFAULT_FORMATION
-            cur_date = datetime.now(CLUB_TZ).strftime("%Y-%m-%d")
+            cur_date = default_date or datetime.now(CLUB_TZ).strftime("%Y-%m-%d")
             cur_time = DEFAULT_TIME
             custom_id = "nrfc_modal:create"
             modal_title = "Create Team Sheet"
@@ -1158,7 +1182,6 @@ class LineupsCog(commands.Cog):
         )
         await self.bot.http.request(route, json=payload)
 
-    # --- Data Helpers ---
     def create_draft_lineup(
         self,
         guild_id: int,
@@ -1274,7 +1297,6 @@ class LineupsCog(commands.Cog):
             return in_guild[0][1]
         return None
 
-    # --- 20s-Buffered Rotated-Out DMs + Private Hidden Confirmation on Delivery ---
     def schedule_removal_dms(
         self,
         lineup_id: str,
@@ -1342,7 +1364,6 @@ class LineupsCog(commands.Cog):
 
         asyncio.create_task(_delayed())
 
-    # --- Role-Based Staff Alerts (Instant Sub Out Alert & 1-Hour No-Show Warning) ---
     async def notify_staff_sub_out(self, lineup_id: str, player_uid: int, pos: str) -> None:
         data = self.lineups.get(lineup_id)
         if not data:
@@ -1359,7 +1380,7 @@ class LineupsCog(commands.Cog):
                 f"<@{player_uid}> requested **Sub Out** at **`{pos}`**.\n"
                 f"**Kickoff:** <t:{data['kickoff_ts']}:F> (<t:{data['kickoff_ts']}:R>)\n\n"
                 f"**Ready to Sub ({len(sub_in_ids)}):** {subs_txt}\n"
-                "Run `/edit lineup` to assign a replacement."
+                "Run `/lineup edit` to assign a replacement."
             ),
             color=0xF24646,
         )
@@ -1418,7 +1439,6 @@ class LineupsCog(commands.Cog):
             except Exception:
                 pass
 
-    # --- Rendering & Cached Avatars ---
     async def fetch_avatars(self, guild: Optional[discord.Guild], slots: Dict[str, dict]) -> Dict[int, Optional[bytes]]:
         avatars: Dict[int, Optional[bytes]] = {}
         to_download: Dict[int, str] = {}
@@ -1468,7 +1488,6 @@ class LineupsCog(commands.Cog):
             avatars,
         )
 
-    # --- Clean Title-Only Header -> Full-Width Pitch -> Check-In Card Below ---
     def build_public_content_and_embed(self, data: dict) -> Tuple[str, discord.Embed]:
         slots = data["slots"]
         mtype = data.get("match_type", DEFAULT_MATCH_TYPE)
@@ -1501,7 +1520,6 @@ class LineupsCog(commands.Cog):
             bottom_embed.set_footer(text="Gold = Pending  •  Green = Checked In  •  Red = Sub Out")
         return top_content, bottom_embed
 
-    # --- Multi-Channel Posting & Live Sync ---
     async def post_to_channels(self, lineup_id: str, channel_ids: List[int]) -> Tuple[List[int], List[int]]:
         data = self.lineups[lineup_id]
         existing_cids = {int(m["channel_id"]) for m in data.get("messages", [])}
@@ -1574,7 +1592,6 @@ class LineupsCog(commands.Cog):
             data["messages"] = valid_msgs
             self.save_data()
 
-    # --- Direct Messages (Returns Exact Sent List for Private Hidden Reports) ---
     def build_dm_payload(
         self,
         data: dict,
@@ -1692,7 +1709,6 @@ class LineupsCog(commands.Cog):
 
         return sent_entries, failed_uids
 
-    # --- Public Channel Button Handler (Hidden Ephemeral Confirmation) ---
     async def handle_public_action(self, interaction: discord.Interaction, action: str) -> None:
         lineup_id = self.find_lineup_by_message(interaction.message.id)
         if not lineup_id:
@@ -1753,7 +1769,6 @@ class LineupsCog(commands.Cog):
             await self.refresh_all_channel_messages(lineup_id)
             await interaction.followup.send(feedback, ephemeral=True)
 
-    # --- Modal Submissions & Persistent DM Button Listener ---
     @commands.Cog.listener()
     async def on_interaction(self, interaction: discord.Interaction):
         if interaction.type == discord.InteractionType.modal_submit:
@@ -1842,7 +1857,7 @@ class LineupsCog(commands.Cog):
                 if data.get("messages"):
                     note = "Match details updated across posted channels."
                     if time_changed:
-                        note += " Kickoff time changed — tap **Re-DM Squad** if you want to DM players the updated schedule."
+                        note += " Kickoff time changed — tap **DM Squad** if you want to DM players the updated schedule."
                     await interaction.followup.send(note, ephemeral=True)
                 return
 
@@ -1904,7 +1919,6 @@ class LineupsCog(commands.Cog):
             if prev_status != "sub_out":
                 await self.notify_staff_sub_out(lineup_id, uid, starter_pos)
 
-    # --- Automated 3h Reminder, 1h Staff Warning, Exact Kickoff DM & 30m Auto-Lock ---
     @tasks.loop(seconds=30)
     async def reminder_loop(self) -> None:
         now = int(time.time())
@@ -1949,13 +1963,8 @@ class LineupsCog(commands.Cog):
     async def before_reminder_loop(self) -> None:
         await self.bot.wait_until_ready()
 
-    # --- Slash Commands: /create lineup, /edit lineup, /remind lineup ---
-    @create_group.command(name="lineup", description="Open the form to create a new team sheet")
-    async def create_lineup(self, interaction: discord.Interaction):
-        await self.open_details_modal(interaction)
-
-    @edit_group.command(name="lineup", description="Reopen the Squad Builder for the latest team sheet")
-    async def edit_lineup(self, interaction: discord.Interaction):
+    # --- Reusable Helpers (Called by /lineup commands & /nrfc Dashboard) ---
+    async def open_latest_builder(self, interaction: discord.Interaction) -> None:
         lid = self.latest_lineup_id(interaction.guild_id, interaction.channel_id)
         if not lid:
             await interaction.response.send_message("No active team sheet found.", ephemeral=True)
@@ -1970,8 +1979,7 @@ class LineupsCog(commands.Cog):
         file = discord.File(io.BytesIO(png_bytes), filename="lineup.png")
         await interaction.followup.send(content=header, file=file, embed=embed, view=builder, ephemeral=True)
 
-    @remind_group.command(name="lineup", description="DM all starters a check-in reminder with the latest lineup")
-    async def remind_lineup(self, interaction: discord.Interaction):
+    async def trigger_latest_reminder(self, interaction: discord.Interaction) -> None:
         lid = self.latest_lineup_id(interaction.guild_id, interaction.channel_id)
         if not lid:
             await interaction.response.send_message("No active team sheet found.", ephemeral=True)
@@ -1983,70 +1991,21 @@ class LineupsCog(commands.Cog):
             report = "No players available to DM on this team sheet."
         await interaction.followup.send(report, ephemeral=True)
 
-    # --- Staff Role Management Commands: /staff add, /staff remove, /staff list ---
-    @staff_group.command(name="add", description="Add an Admin or Management role to receive Sub Out & 1-Hour Warning DMs")
-    @app_commands.describe(role="Select the Admin or Management role to alert")
-    async def staff_add(self, interaction: discord.Interaction, role: discord.Role):
-        gkey = str(interaction.guild_id)
-        gcfg = self.staff_config.setdefault(gkey, {"role_ids": []})
-        role_ids: List[int] = [int(r) for r in gcfg.get("role_ids", [])]
-
-        if role.id not in role_ids:
-            role_ids.append(role.id)
-            gcfg["role_ids"] = role_ids
-            self.save_staff_config()
-
-        if self.bot.intents.members and not interaction.guild.chunked:
-            try:
-                await interaction.guild.chunk(cache=True)
-            except Exception:
-                pass
-
-        members = [m for m in role.members if not m.bot]
-        member_mentions = ", ".join(m.mention for m in members) if members else "No cached members found"
-        msg = (
-            f"Added {role.mention} to lineup staff alerts.\n"
-            f"**Members receiving alerts ({len(members)}):** {member_mentions}"
-        )
-        if not self.bot.intents.members:
-            msg += "\n*(Note: Enable `intents.members = True` in `bot.py` & Discord Developer Portal so all role members are always detected.)*"
-        await interaction.response.send_message(msg, ephemeral=True)
-
-    @staff_group.command(name="remove", description="Remove a role from lineup staff alerts")
-    @app_commands.describe(role="Select the role to remove")
-    async def staff_remove(self, interaction: discord.Interaction, role: discord.Role):
-        gkey = str(interaction.guild_id)
-        gcfg = self.staff_config.get(gkey, {"role_ids": []})
-        role_ids: List[int] = [int(r) for r in gcfg.get("role_ids", [])]
-
-        if role.id in role_ids:
-            role_ids.remove(role.id)
-            gcfg["role_ids"] = role_ids
-            self.save_staff_config()
-            await interaction.response.send_message(f"Removed {role.mention} from lineup staff alerts.", ephemeral=True)
-        else:
-            await interaction.response.send_message(f"{role.mention} was not in the lineup staff alert list.", ephemeral=True)
-
-    @staff_group.command(name="list", description="View which roles and members currently receive lineup staff alerts")
-    async def staff_list(self, interaction: discord.Interaction):
-        role_ids = self.get_guild_staff_roles(interaction.guild_id)
+    async def build_staff_roles_text(self, guild: discord.Guild) -> str:
+        role_ids = self.get_guild_staff_roles(guild.id)
         if not role_ids:
-            await interaction.response.send_message(
-                "No staff alert roles configured yet. Run `/staff add @Role` to add your Admin and Management roles.",
-                ephemeral=True,
-            )
-            return
+            return "No staff alert roles configured yet. Run `/club staff-add @Role` to add your Admin and Management roles."
 
-        if self.bot.intents.members and not interaction.guild.chunked:
+        if self.bot.intents.members and not guild.chunked:
             try:
-                await interaction.guild.chunk(cache=True)
+                await guild.chunk(cache=True)
             except Exception:
                 pass
 
         lines: List[str] = []
         unique_members: Set[int] = set()
         for rid in role_ids:
-            role = interaction.guild.get_role(rid)
+            role = guild.get_role(rid)
             if role:
                 members = [m for m in role.members if not m.bot]
                 for m in members:
@@ -2057,9 +2016,21 @@ class LineupsCog(commands.Cog):
                 lines.append(f"• Deleted Role (`{rid}`)")
 
         lines.append(f"\n**Total unique staff receiving DM alerts:** `{len(unique_members)}` *(plus whoever created the sheet)*")
-        await interaction.response.send_message("\n".join(lines), ephemeral=True)
+        return "\n".join(lines)
 
-    # --- Right-Click / Mobile Long-Press Context Menu ---
+    # --- Slash Commands: /lineup create, /lineup edit, /lineup remind ---
+    @lineup_group.command(name="create", description="Open the form to create a new team sheet")
+    async def lineup_create(self, interaction: discord.Interaction):
+        await self.open_details_modal(interaction)
+
+    @lineup_group.command(name="edit", description="Reopen the Squad Builder for the latest team sheet")
+    async def lineup_edit(self, interaction: discord.Interaction):
+        await self.open_latest_builder(interaction)
+
+    @lineup_group.command(name="remind", description="DM all starters a check-in reminder with the latest lineup")
+    async def lineup_remind(self, interaction: discord.Interaction):
+        await self.trigger_latest_reminder(interaction)
+
     async def edit_context_menu(self, interaction: discord.Interaction, message: discord.Message):
         lid = self.find_lineup_by_message(message.id)
         if not lid:

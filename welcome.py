@@ -132,11 +132,3 @@ class WelcomeCog(commands.Cog):
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(WelcomeCog(bot))
-    for guild in bot.guilds:
-        try:
-            bot.tree.copy_global_to(guild=guild)
-            synced = await bot.tree.sync(guild=guild)
-            names = [c.name for c in synced]
-            print(f"[Welcome] Synced {len(synced)} commands to {guild.name}: {names}", flush=True)
-        except Exception as e:
-            print(f"[Welcome] Guild sync failed for {guild.name}: {e}", flush=True)

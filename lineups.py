@@ -529,6 +529,40 @@ def build_dm_action_view(
     return view
 
 
+
+def get_day_availability_breakdown(guild_id: int, kickoff_ts: int) -> Tuple[str, List[Tuple[int, str]], List[str]]:
+    dt = datetime.fromtimestamp(kickoff_ts, tz=CLUB_TZ)
+    day_iso = dt.strftime("%Y-%m-%d")
+    day_label = dt.strftime("%a, %b %d")
+    avail_path = Path("availability_data.json")
+    if not avail_path.exists():
+        return day_label, [], []
+    try:
+        raw = json.loads(avail_path.read_text(encoding="utf-8"))
+    except Exception:
+        return day_label, [], []
+
+    avail_found: Dict[int, str] = {}
+    unavail_found: Set[str] = set()
+    for week in raw.get("weeks", {}).values():
+        if int(week.get("guild_id", 0)) != int(guild_id):
+            continue
+        week_isos = [
+            (datetime.strptime(week["week_start"], "%Y-%m-%d") + timedelta(days=i)).strftime("%Y-%m-%d")
+            for i in range(7)
+        ]
+        if day_iso not in week_isos:
+            continue
+        for uid_str, resp in week.get("responses", {}).items():
+            if resp.get("unavailable"):
+                unavail_found.add(resp.get("name", "Player"))
+            elif day_iso in resp.get("days", []):
+                avail_found[int(uid_str)] = resp.get("name", "Player")
+
+    ordered = sorted(avail_found.items(), key=lambda x: x[1].lower())
+    return day_label, ordered, sorted(unavail_found, key=lambda s: s.lower())
+
+
 def format_dm_report(sent_entries: List[Tuple[str, int]], failed_uids: List[int], prefix: str = "Check-in DMs") -> str:
     lines: List[str] = []
     if sent_entries:
@@ -572,11 +606,20 @@ class LineupBuilderView(discord.ui.View):
             f"<t:{data['kickoff_ts']}:F> (<t:{data['kickoff_ts']}:R>)\n"
             f"Formation: **{data['formation']}**  ·  **{data.get('match_type', DEFAULT_MATCH_TYPE)}**"
         )
+        day_label, avail_list, _ = get_day_availability_breakdown(data["guild_id"], data["kickoff_ts"])
+        picked_uids = {int(s["user_id"]) for s in data["slots"].values() if s and s.get("user_id")}
+        if avail_list:
+            avail_names = [f"~~{nm}~~" if uid in picked_uids else nm for uid, nm in avail_list]
+            avail_line = f"\n**Available {day_label} ({len(avail_list)}):** " + ", ".join(avail_names)
+        else:
+            avail_line = f"\n**Available {day_label}:** *No responses yet*"
+
         embed = discord.Embed(
             description=(
                 f"**Squad Builder**  ·  **XI:** `{filled}/11`\n"
                 f"**Posted In:** {channels_txt}\n"
                 f"**Editing Slot:** `{self.selected_pos}` *(auto-advances as you pick)*"
+                f"{avail_line}"
             ),
             color=0xD4AF37,
         )
@@ -636,6 +679,10 @@ class LineupBuilderView(discord.ui.View):
         btn_edit = discord.ui.Button(label="Edit Match", style=discord.ButtonStyle.secondary, row=3)
         btn_edit.callback = self._on_edit_details
         self.add_item(btn_edit)
+
+        btn_avail = discord.ui.Button(label="Available", style=discord.ButtonStyle.secondary, row=3)
+        btn_avail.callback = self._on_quick_avail
+        self.add_item(btn_avail)
 
         # Row 4: Secondary Action Row
         btn_remove = discord.ui.Button(label=f"Clear {self.selected_pos}", style=discord.ButtonStyle.danger, row=4)
@@ -875,6 +922,31 @@ class LineupBuilderView(discord.ui.View):
             return
         report = format_dm_report(sent_entries, failed_uids, prefix="Squad call-up DMs")
         await interaction.followup.send(report, ephemeral=True)
+
+    async def _on_quick_avail(self, interaction: discord.Interaction):
+        data = self.cog.lineups[self.lineup_id]
+        day_label, avail_list, unavail_list = get_day_availability_breakdown(data["guild_id"], data["kickoff_ts"])
+        picked_uids = {int(s["user_id"]): pos for pos, s in data["slots"].items() if s and s.get("user_id")}
+
+        if not avail_list and not unavail_list:
+            await interaction.response.send_message(
+                f"No weekly availability responses found yet for **{day_label}**.",
+                ephemeral=True,
+            )
+            return
+
+        free_lines = [f"• **{nm}** (<@{uid}>)" for uid, nm in avail_list if uid not in picked_uids]
+        in_xi_lines = [f"• **{nm}** — `{picked_uids[uid]}`" for uid, nm in avail_list if uid in picked_uids]
+
+        parts = [f"**Available & Not Picked Yet ({len(free_lines)})**"]
+        parts.append("\n".join(free_lines) if free_lines else "*Everyone available is already in the XI*")
+        if in_xi_lines:
+            parts.extend(["", f"**Already in Starting XI ({len(in_xi_lines)})**", "\n".join(in_xi_lines)])
+        if unavail_list:
+            parts.extend(["", f"**Out This Week ({len(unavail_list)}):** " + ", ".join(unavail_list)])
+
+        em = discord.Embed(title=f"Available · {day_label}", description="\n".join(parts), color=0xD4AF37)
+        await interaction.response.send_message(embed=em, ephemeral=True)
 
     async def _on_done(self, interaction: discord.Interaction):
         await interaction.response.edit_message(
@@ -2006,11 +2078,3 @@ class LineupsCog(commands.Cog):
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(LineupsCog(bot))
-    for guild in bot.guilds:
-        try:
-            bot.tree.copy_global_to(guild=guild)
-            synced = await bot.tree.sync(guild=guild)
-            names = [c.name for c in synced]
-            print(f"[Lineups] Synced {len(synced)} commands to {guild.name}: {names}", flush=True)
-        except Exception as e:
-            print(f"[Lineups] Guild sync failed for {guild.name}: {e}", flush=True)

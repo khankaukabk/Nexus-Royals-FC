@@ -801,9 +801,16 @@ class LineupsCog(commands.Cog):
         for guild in self.bot.guilds:
             try:
                 self.bot.tree.copy_global_to(guild=guild)
-                await self.bot.tree.sync(guild=guild)
-            except Exception:
-                pass
+                synced = await self.bot.tree.sync(guild=guild)
+                print(f"[Lineups] Synced {len(synced)} commands to {guild.name}", flush=True)
+            except Exception as e:
+                print(f"[Lineups] Guild sync failed for {guild.name}: {e}", flush=True)
+        try:
+            self.bot.tree.clear_commands(guild=None)
+            await self.bot.tree.sync()
+            print("[Lineups] Cleared stale global commands", flush=True)
+        except Exception as e:
+            print(f"[Lineups] Global clear failed: {e}", flush=True)
 
     def cog_unload(self) -> None:
         self.reminder_loop.cancel()

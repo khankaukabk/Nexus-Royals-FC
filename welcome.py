@@ -57,12 +57,24 @@ def build_welcome_view(guild_id: int) -> discord.ui.View:
 def build_welcome_embed(member: discord.Member) -> discord.Embed:
     start_ts, end_ts = get_play_window_timestamps()
 
+    description = (
+        "We're glad to have you here. Nexus Royals FC is a proud, **championship-winning competitive club** "
+        "competing across top leagues — and we always do our best to keep things fair and welcoming for every player.\n\n"
+        "**1. Getting Access**\n"
+        f"Check out <#{RULES_CHANNEL_ID}> first, then head to <#{HELP_SUPPORT_CHANNEL_ID}> and open a **Tryout** ticket to get set up. "
+        "Channels stay role-restricted until full access is earned.\n\n"
+        "**2. How Trials Work**\n"
+        "• **Unlimited Chances** — Trials aren't a one-off. Take your time and keep trialing until you feel ready.\n\n"
+        "• **Patience & Fairness** — Because we're a competitive club, we appreciate your patience while waiting for an open spot to trial.\n\n"
+        f"• **Stay Proactive** — Don't wait for a DM invite. Keep an eye on <#{ANNOUNCEMENT_CHANNEL_ID}> and <#{CLUB_CHAT_CHANNEL_ID}> for trial days, "
+        "and keep reaching out to **Zerox** or **Psephyr** to get on the pitch.\n\n"
+        "**3. Club Hours**\n"
+        f"We usually play **8:00 PM – 11:00 PM EST** (<t:{start_ts}:t> – <t:{end_ts}:t> your local time)."
+    )
+
     embed = discord.Embed(
         title="Welcome to Nexus Royals FC",
-        description=(
-            "Welcome to an **award-winning competitive Pro Clubs** organization. "
-            "We hold a high standard on and off the pitch—here is how to get started and earn your spot."
-        ),
+        description=description,
         color=GOLD_COLOR,
     )
 
@@ -71,39 +83,7 @@ def build_welcome_embed(member: discord.Member) -> discord.Embed:
     else:
         embed.set_author(name="NEXUS ROYALS FC")
 
-    embed.set_thumbnail(url=member.display_avatar.with_size(256).url)
-
-    embed.add_field(
-        name="1. Get Access",
-        value=(
-            f"• Read <#{RULES_CHANNEL_ID}> first.\n"
-            f"• Head to <#{HELP_SUPPORT_CHANNEL_ID}> and open a **Tryout** ticket to get set up.\n"
-            "• Channels remain role-restricted until full club access is earned."
-        ),
-        inline=False,
-    )
-
-    embed.add_field(
-        name="2. How Trials Work",
-        value=(
-            "• **Unlimited Chances:** Trials are not a one-off—keep trialing until you are ready and earn your spot.\n"
-            "• **Competitive Standard:** This is a serious, highly competitive club. Please be patient and wait for an open spot to trial.\n"
-            f"• **Be Proactive:** Do not wait for a DM invite. Watch <#{ANNOUNCEMENT_CHANNEL_ID}> and <#{CLUB_CHAT_CHANNEL_ID}> for trial days, "
-            "and keep reaching out to **Zerox** and **Psephyr** to get on the pitch."
-        ),
-        inline=False,
-    )
-
-    embed.add_field(
-        name="3. Club Schedule",
-        value=(
-            f"We run **8:00 PM – 11:00 PM EST** "
-            f"(<t:{start_ts}:t> – <t:{end_ts}:t> your local time)."
-        ),
-        inline=False,
-    )
-
-    embed.set_footer(text=f"Nexus Royals FC  •  Member #{member.guild.member_count}")
+    embed.set_footer(text="Nexus Royals FC  •  See you on the pitch")
     return embed
 
 

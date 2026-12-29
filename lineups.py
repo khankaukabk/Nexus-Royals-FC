@@ -40,113 +40,125 @@ FONT_URLS = {
     "Roboto-Medium.ttf": "https://github.com/googlefonts/roboto/raw/main/src/hinted/Roboto-Medium.ttf",
 }
 
-# Staggered mobile-friendly coordinates (x: 0..1 left-right, y: 0..1 top-bottom)
+# Full-bleed zoomed coordinates (x: 0.0..1.0, y: 0.0..1.0) spaced for 132px avatars
 FORMATIONS: Dict[str, List[Tuple[str, float, float]]] = {
     "3-5-2": [
-        ("LS", 0.35, 0.11),
-        ("RS", 0.65, 0.11),
-        ("CAM", 0.50, 0.30),
-        ("LM", 0.13, 0.44),
-        ("LDM", 0.37, 0.54),
-        ("RDM", 0.63, 0.54),
-        ("RM", 0.87, 0.44),
-        ("LCB", 0.23, 0.73),
-        ("CB", 0.50, 0.74),
-        ("RCB", 0.77, 0.73),
-        ("GK", 0.50, 0.88),
+        ("LS", 0.31, 0.04),
+        ("RS", 0.69, 0.04),
+        ("CAM", 0.50, 0.27),
+        ("LM", 0.03, 0.40),
+        ("LDM", 0.32, 0.52),
+        ("RDM", 0.68, 0.52),
+        ("RM", 0.97, 0.40),
+        ("LCB", 0.18, 0.75),
+        ("CB", 0.50, 0.77),
+        ("RCB", 0.82, 0.75),
+        ("GK", 0.50, 0.99),
     ],
     "4-2-3-1": [
-        ("ST", 0.50, 0.11),
-        ("LAM", 0.18, 0.30),
-        ("CAM", 0.50, 0.31),
-        ("RAM", 0.82, 0.30),
-        ("LDM", 0.35, 0.52),
-        ("RDM", 0.65, 0.52),
-        ("LB", 0.12, 0.70),
-        ("LCB", 0.37, 0.73),
-        ("RCB", 0.63, 0.73),
-        ("RB", 0.88, 0.70),
-        ("GK", 0.50, 0.88),
+        ("ST", 0.50, 0.04),
+        ("LAM", 0.14, 0.26),
+        ("CAM", 0.50, 0.28),
+        ("RAM", 0.86, 0.26),
+        ("LDM", 0.32, 0.52),
+        ("RDM", 0.68, 0.52),
+        ("LB", 0.02, 0.73),
+        ("LCB", 0.34, 0.76),
+        ("RCB", 0.66, 0.76),
+        ("RB", 0.98, 0.73),
+        ("GK", 0.50, 0.99),
     ],
     "4-3-3": [
-        ("LW", 0.17, 0.16),
-        ("ST", 0.50, 0.11),
-        ("RW", 0.83, 0.16),
-        ("LCM", 0.26, 0.42),
-        ("CDM", 0.50, 0.53),
-        ("RCM", 0.74, 0.42),
-        ("LB", 0.12, 0.70),
-        ("LCB", 0.37, 0.73),
-        ("RCB", 0.63, 0.73),
-        ("RB", 0.88, 0.70),
-        ("GK", 0.50, 0.88),
+        ("LW", 0.14, 0.09),
+        ("ST", 0.50, 0.04),
+        ("RW", 0.86, 0.09),
+        ("LCM", 0.24, 0.39),
+        ("CDM", 0.50, 0.52),
+        ("RCM", 0.76, 0.39),
+        ("LB", 0.02, 0.73),
+        ("LCB", 0.34, 0.76),
+        ("RCB", 0.66, 0.76),
+        ("RB", 0.98, 0.73),
+        ("GK", 0.50, 0.99),
     ],
     "4-1-2-1-2": [
-        ("LS", 0.35, 0.11),
-        ("RS", 0.65, 0.11),
-        ("CAM", 0.50, 0.30),
-        ("LM", 0.16, 0.44),
-        ("RM", 0.84, 0.44),
-        ("CDM", 0.50, 0.55),
-        ("LB", 0.12, 0.70),
-        ("LCB", 0.37, 0.73),
-        ("RCB", 0.63, 0.73),
-        ("RB", 0.88, 0.70),
-        ("GK", 0.50, 0.88),
+        ("LS", 0.31, 0.04),
+        ("RS", 0.69, 0.04),
+        ("CAM", 0.50, 0.26),
+        ("LM", 0.10, 0.41),
+        ("RM", 0.90, 0.41),
+        ("CDM", 0.50, 0.53),
+        ("LB", 0.02, 0.73),
+        ("LCB", 0.34, 0.76),
+        ("RCB", 0.66, 0.76),
+        ("RB", 0.98, 0.73),
+        ("GK", 0.50, 0.99),
     ],
     "4-4-2": [
-        ("LS", 0.35, 0.13),
-        ("RS", 0.65, 0.13),
-        ("LM", 0.12, 0.42),
-        ("LCM", 0.37, 0.48),
-        ("RCM", 0.63, 0.48),
-        ("RM", 0.88, 0.42),
-        ("LB", 0.12, 0.70),
-        ("LCB", 0.37, 0.73),
-        ("RCB", 0.63, 0.73),
-        ("RB", 0.88, 0.70),
-        ("GK", 0.50, 0.88),
+        ("LS", 0.31, 0.06),
+        ("RS", 0.69, 0.06),
+        ("LM", 0.02, 0.40),
+        ("LCM", 0.34, 0.47),
+        ("RCM", 0.66, 0.47),
+        ("RM", 0.98, 0.40),
+        ("LB", 0.02, 0.73),
+        ("LCB", 0.34, 0.76),
+        ("RCB", 0.66, 0.76),
+        ("RB", 0.98, 0.73),
+        ("GK", 0.50, 0.99),
     ],
     "3-4-1-2": [
-        ("LS", 0.35, 0.11),
-        ("RS", 0.65, 0.11),
-        ("CAM", 0.50, 0.30),
-        ("LM", 0.12, 0.46),
-        ("LCM", 0.37, 0.53),
-        ("RCM", 0.63, 0.53),
-        ("RM", 0.88, 0.46),
-        ("LCB", 0.23, 0.73),
-        ("CB", 0.50, 0.74),
-        ("RCB", 0.77, 0.73),
-        ("GK", 0.50, 0.88),
+        ("LS", 0.31, 0.04),
+        ("RS", 0.69, 0.04),
+        ("CAM", 0.50, 0.26),
+        ("LM", 0.02, 0.44),
+        ("LCM", 0.34, 0.52),
+        ("RCM", 0.66, 0.52),
+        ("RM", 0.98, 0.44),
+        ("LCB", 0.18, 0.75),
+        ("CB", 0.50, 0.77),
+        ("RCB", 0.82, 0.75),
+        ("GK", 0.50, 0.99),
     ],
     "5-3-2": [
-        ("LS", 0.35, 0.12),
-        ("RS", 0.65, 0.12),
-        ("LCM", 0.24, 0.43),
-        ("CM", 0.50, 0.47),
-        ("RCM", 0.76, 0.43),
-        ("LWB", 0.11, 0.64),
-        ("LCB", 0.30, 0.74),
-        ("CB", 0.50, 0.75),
-        ("RCB", 0.70, 0.74),
-        ("RWB", 0.89, 0.64),
-        ("GK", 0.50, 0.88),
+        ("LS", 0.31, 0.05),
+        ("RS", 0.69, 0.05),
+        ("LCM", 0.20, 0.40),
+        ("CM", 0.50, 0.46),
+        ("RCM", 0.80, 0.40),
+        ("LWB", 0.01, 0.62),
+        ("LCB", 0.24, 0.76),
+        ("CB", 0.50, 0.78),
+        ("RCB", 0.76, 0.76),
+        ("RWB", 0.99, 0.62),
+        ("GK", 0.50, 0.99),
     ],
 }
 
-# Palette
+# High-contrast stadium palette
 GOLD = (212, 175, 55)
-GOLD_LIGHT = (245, 217, 126)
-OBSIDIAN = (12, 15, 20)
-TURF_DARK = (16, 78, 43)
-TURF_LIGHT = (21, 94, 52)
-LINE_WHITE = (234, 246, 238, 175)
+GOLD_LIGHT = (248, 222, 132)
+OBSIDIAN = (11, 14, 19)
+TURF_DARK = (17, 86, 48)
+TURF_LIGHT = (23, 104, 59)
+LINE_WHITE = (240, 250, 244, 210)
 
 STATUS_COLORS = {
-    "pending": (212, 175, 55),     # Royal Gold
-    "checked_in": (34, 197, 94),   # Emerald Green
-    "sub_out": (239, 68, 68),      # Crimson Red
+    "pending": (218, 178, 52),     # Royal Gold
+    "checked_in": (34, 204, 98),   # Bright Emerald
+    "sub_out": (242, 70, 70),      # Bright Crimson
+}
+
+PILL_BG = {
+    "pending": (14, 17, 23, 242),
+    "checked_in": (9, 26, 17, 244),
+    "sub_out": (29, 12, 14, 244),
+}
+
+POS_TEXT_COLOR = {
+    "pending": (248, 220, 125, 255),
+    "checked_in": (86, 236, 142, 255),
+    "sub_out": (255, 166, 166, 255),
 }
 
 
@@ -245,7 +257,7 @@ def load_font(bold: bool, size: int) -> ImageFont.FreeTypeFont:
 
 
 # ==============================================================================
-# MOBILE-OPTIMIZED HD PITCH GRAPHIC RENDERER (1080x1350)
+# FULL-BLEED ZOOMED HD PITCH RENDERER (1200x1320 — 132px AVATARS)
 # ==============================================================================
 
 def _truncate_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_w: int) -> str:
@@ -257,7 +269,7 @@ def _truncate_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTyp
 
 
 def _make_circular_avatar(avatar_bytes: Optional[bytes], size: int, initials: str) -> Image.Image:
-    ss = 4
+    ss = 3
     big = size * ss
     mask = Image.new("L", (big, big), 0)
     mdraw = ImageDraw.Draw(mask)
@@ -275,7 +287,7 @@ def _make_circular_avatar(avatar_bytes: Optional[bytes], size: int, initials: st
             src = None
 
     if src is None:
-        src = Image.new("RGBA", (big, big), (26, 32, 42, 255))
+        src = Image.new("RGBA", (big, big), (24, 30, 40, 255))
         sdraw = ImageDraw.Draw(src)
         fnt = load_font(True, int(big * 0.36))
         bbox = sdraw.textbbox((0, 0), initials, font=fnt)
@@ -288,102 +300,88 @@ def _make_circular_avatar(avatar_bytes: Optional[bytes], size: int, initials: st
 
 
 def _draw_status_badge(draw: ImageDraw.ImageDraw, bx: int, by: int, status: str) -> None:
-    r = 15
+    r = 18
     color = STATUS_COLORS.get(status, STATUS_COLORS["pending"])
-    draw.ellipse((bx - r - 2, by - r - 2, bx + r + 2, by + r + 2), fill=(*OBSIDIAN, 255))
+    draw.ellipse((bx - r - 3, by - r - 3, bx + r + 3, by + r + 3), fill=(*OBSIDIAN, 255))
     draw.ellipse((bx - r, by - r, bx + r, by + r), fill=(*color, 255))
 
     if status == "checked_in":
-        # Crisp white checkmark
-        draw.line([(bx - 6, by + 1), (bx - 2, by + 6), (bx + 7, by - 5)], fill=(255, 255, 255, 255), width=3)
+        draw.line([(bx - 7, by + 1), (bx - 2, by + 7), (bx + 8, by - 6)], fill=(255, 255, 255, 255), width=4)
     elif status == "sub_out":
-        # Crisp white exclamation mark
-        draw.line([(bx, by - 7), (bx, by + 1)], fill=(255, 255, 255, 255), width=3)
-        draw.ellipse((bx - 2, by + 5, bx + 2, by + 9), fill=(255, 255, 255, 255))
+        draw.line([(bx, by - 8), (bx, by + 2)], fill=(255, 255, 255, 255), width=4)
+        draw.ellipse((bx - 2, by + 6, bx + 2, by + 10), fill=(255, 255, 255, 255))
     else:
-        # Dark obsidian center dot for pending
-        draw.ellipse((bx - 4, by - 4, bx + 4, by + 4), fill=(*OBSIDIAN, 230))
+        draw.ellipse((bx - 5, by - 5, bx + 5, by + 5), fill=(*OBSIDIAN, 235))
 
 
 def render_pitch_sync(
-    title: str,
-    match_type: str,
     formation: str,
     slots: Dict[str, dict],
     avatars: Dict[int, Optional[bytes]],
 ) -> bytes:
-    W, H = 1080, 1350
-    HEADER_H = 132
-    MARGIN = 18
+    W, H = 1200, 1320
+    MARGIN = 14
 
-    img = Image.new("RGBA", (W, H), (*OBSIDIAN, 255))
+    img = Image.new("RGBA", (W, H), (*TURF_DARK, 255))
     draw = ImageDraw.Draw(img, "RGBA")
 
-    # Alternating mowed emerald turf stripes
-    pitch_top = HEADER_H
-    pitch_h = H - pitch_top
-    stripe_count = 12
-    stripe_h = pitch_h / stripe_count
+    # Crisp mowed stadium turf stripes (full canvas, zero wasted header space)
+    stripe_count = 14
+    stripe_h = H / stripe_count
     for i in range(stripe_count):
-        y0 = int(pitch_top + i * stripe_h)
-        y1 = int(pitch_top + (i + 1) * stripe_h) + 1
+        y0 = int(i * stripe_h)
+        y1 = int((i + 1) * stripe_h) + 1
         color = TURF_DARK if i % 2 == 0 else TURF_LIGHT
         draw.rectangle((0, y0, W, y1), fill=(*color, 255))
 
-    # Subtle edge vignette
-    vignette = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    vdraw = ImageDraw.Draw(vignette, "RGBA")
-    for step in range(36):
-        alpha = int((1 - step / 36) * 52)
-        vdraw.rectangle((step, HEADER_H + step, W - step, H - step), outline=(0, 0, 0, alpha), width=2)
-    img = Image.alpha_composite(img, vignette)
-
-    # Supersampled 2x pitch markings
+    # Supersampled 2x crisp white pitch markings
     S = 2
     lines_layer = Image.new("RGBA", (W * S, H * S), (0, 0, 0, 0))
     ld = ImageDraw.Draw(lines_layer, "RGBA")
 
     px0 = MARGIN * S
-    py0 = (HEADER_H + MARGIN) * S
+    py0 = MARGIN * S
     px1 = (W - MARGIN) * S
     py1 = (H - MARGIN) * S
     pw = px1 - px0
     ph = py1 - py0
     cx = (px0 + px1) // 2
     cy = (py0 + py1) // 2
-    lw = 3 * S
+    lw = 4 * S
 
+    # Outer touchlines & halfway line
     ld.rectangle((px0, py0, px1, py1), outline=LINE_WHITE, width=lw)
     ld.line((px0, cy, px1, cy), fill=LINE_WHITE, width=lw)
 
-    cr = int(pw * 0.135)
+    # Center circle + subtle royal gold accent ring
+    cr = int(pw * 0.145)
     ld.ellipse((cx - cr, cy - cr, cx + cr, cy + cr), outline=LINE_WHITE, width=lw)
-    cr_gold = cr - 10 * S
-    ld.ellipse((cx - cr_gold, cy - cr_gold, cx + cr_gold, cy + cr_gold), outline=(*GOLD, 70), width=2 * S)
-    ld.ellipse((cx - 5 * S, cy - 5 * S, cx + 5 * S, cy + 5 * S), fill=LINE_WHITE)
+    cr_gold = cr - 12 * S
+    ld.ellipse((cx - cr_gold, cy - cr_gold, cx + cr_gold, cy + cr_gold), outline=(*GOLD, 80), width=2 * S)
+    ld.ellipse((cx - 6 * S, cy - 6 * S, cx + 6 * S, cy + 6 * S), fill=LINE_WHITE)
 
     pen_w = int(pw * 0.56)
-    pen_h = int(ph * 0.142)
+    pen_h = int(ph * 0.145)
     six_w = int(pw * 0.27)
-    six_h = int(ph * 0.052)
+    six_h = int(ph * 0.055)
     arc_r = int(pw * 0.115)
 
-    # Top box
+    # Top penalty & 6-yard box
     ld.rectangle((cx - pen_w // 2, py0, cx + pen_w // 2, py0 + pen_h), outline=LINE_WHITE, width=lw)
     ld.rectangle((cx - six_w // 2, py0, cx + six_w // 2, py0 + six_h), outline=LINE_WHITE, width=lw)
-    spot_top = py0 + int(ph * 0.102)
-    ld.ellipse((cx - 4 * S, spot_top - 4 * S, cx + 4 * S, spot_top + 4 * S), fill=LINE_WHITE)
-    ld.arc((cx - arc_r, spot_top - arc_r, cx + arc_r, spot_top + arc_r), start=35, end=145, fill=LINE_WHITE, width=lw)
+    spot_top = py0 + int(ph * 0.105)
+    ld.ellipse((cx - 5 * S, spot_top - 5 * S, cx + 5 * S, spot_top + 5 * S), fill=LINE_WHITE)
+    ld.arc((cx - arc_r, spot_top - arc_r, cx + arc_r, spot_top + arc_r), start=37, end=143, fill=LINE_WHITE, width=lw)
 
-    # Bottom box
+    # Bottom penalty & 6-yard box
     ld.rectangle((cx - pen_w // 2, py1 - pen_h, cx + pen_w // 2, py1), outline=LINE_WHITE, width=lw)
     ld.rectangle((cx - six_w // 2, py1 - six_h, cx + six_w // 2, py1), outline=LINE_WHITE, width=lw)
-    spot_bot = py1 - int(ph * 0.102)
-    ld.ellipse((cx - 4 * S, spot_bot - 4 * S, cx + 4 * S, spot_bot + 4 * S), fill=LINE_WHITE)
-    ld.arc((cx - arc_r, spot_bot - arc_r, cx + arc_r, spot_bot + arc_r), start=215, end=325, fill=LINE_WHITE, width=lw)
+    spot_bot = py1 - int(ph * 0.105)
+    ld.ellipse((cx - 5 * S, spot_bot - 5 * S, cx + 5 * S, spot_bot + 5 * S), fill=LINE_WHITE)
+    ld.arc((cx - arc_r, spot_bot - arc_r, cx + arc_r, spot_bot + arc_r), start=217, end=323, fill=LINE_WHITE, width=lw)
 
     # Corner arcs
-    ca = 26 * S
+    ca = 28 * S
     ld.arc((px0 - ca, py0 - ca, px0 + ca, py0 + ca), start=0, end=90, fill=LINE_WHITE, width=lw)
     ld.arc((px1 - ca, py0 - ca, px1 + ca, py0 + ca), start=90, end=180, fill=LINE_WHITE, width=lw)
     ld.arc((px0 - ca, py1 - ca, px0 + ca, py1 + ca), start=270, end=360, fill=LINE_WHITE, width=lw)
@@ -392,47 +390,26 @@ def render_pitch_sync(
     img = Image.alpha_composite(img, lines_layer.resize((W, H), Image.Resampling.LANCZOS))
     draw = ImageDraw.Draw(img, "RGBA")
 
-    # Obsidian Header Bar with Royal Gold Trim
-    draw.rectangle((0, 0, W, HEADER_H), fill=(*OBSIDIAN, 255))
-    draw.rectangle((0, HEADER_H - 4, W, HEADER_H), fill=(*GOLD, 255))
+    # Fonts sized for crystal-clear mobile & desktop viewing
+    f_name = load_font(True, 24)
+    f_pos = load_font(True, 18)
+    f_blank = load_font(True, 28)
 
-    f_sub = load_font(True, 18)
-    f_title = load_font(True, 38)
-    f_form = load_font(True, 28)
-    f_name = load_font(True, 21)
-    f_pos = load_font(True, 15)
-    f_blank = load_font(True, 24)
-
-    sub_text = f"NEXUS ROYALS FC  •  {match_type.upper()}"
-    draw.text((32, 22), sub_text, font=f_sub, fill=(*GOLD_LIGHT, 255))
-    clean_title = _truncate_text(draw, title.upper(), f_title, W - 265)
-    draw.text((32, 54), clean_title, font=f_title, fill=(250, 252, 255, 255))
-
-    # Formation badge pill
-    fb = draw.textbbox((0, 0), formation, font=f_form)
-    fw, fh = fb[2] - fb[0], fb[3] - fb[1]
-    pill_w = fw + 46
-    pill_h = 52
-    pill_x = W - 32 - pill_w
-    pill_y = (HEADER_H - pill_h) // 2 - 2
-    draw.rounded_rectangle(
-        (pill_x, pill_y, pill_x + pill_w, pill_y + pill_h),
-        radius=26,
-        fill=(24, 29, 38, 255),
-        outline=(*GOLD, 230),
-        width=2,
-    )
-    draw.text((pill_x + 23, pill_y + (pill_h - fh) // 2 - fb[1]), formation, font=f_form, fill=(*GOLD_LIGHT, 255))
-
-    # Player Nodes (sized for crisp phone readability without pinch-zooming)
     coords = FORMATIONS.get(formation, FORMATIONS[DEFAULT_FORMATION])
-    area_x0 = MARGIN + 24
-    area_y0 = HEADER_H + MARGIN + 18
-    area_w = W - 2 * (MARGIN + 24)
-    area_h = H - HEADER_H - 2 * (MARGIN + 18)
+    area_x0 = 124
+    area_w = W - 248   # 952px horizontal span
+    area_y0 = 104
+    area_h = 1064      # 1064px vertical span
 
-    AVATAR_SIZE = 104
-    RING_PAD = 6
+    AVATAR_SIZE = 132
+    RING_PAD = 7
+
+    # Pre-build reusable drop shadow once for fast rendering
+    shadow_size = AVATAR_SIZE + 48
+    base_shadow = Image.new("RGBA", (shadow_size, shadow_size), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(base_shadow, "RGBA")
+    sdraw.ellipse((14, 18, shadow_size - 14, shadow_size - 10), fill=(0, 0, 0, 175))
+    base_shadow = base_shadow.filter(ImageFilter.GaussianBlur(8))
 
     for pos, nx, ny in coords:
         cx_p = int(area_x0 + nx * area_w)
@@ -440,16 +417,16 @@ def render_pitch_sync(
         slot = slots.get(pos)
 
         if not slot or not slot.get("user_id"):
-            r = 44
+            r = 56
             draw.ellipse(
                 (cx_p - r, cy_p - r, cx_p + r, cy_p + r),
-                fill=(10, 18, 14, 150),
-                outline=(255, 255, 255, 125),
-                width=2,
+                fill=(10, 20, 15, 165),
+                outline=(255, 255, 255, 145),
+                width=3,
             )
             bb = draw.textbbox((0, 0), pos, font=f_blank)
             tw, th = bb[2] - bb[0], bb[3] - bb[1]
-            draw.text((cx_p - tw // 2, cy_p - th // 2 - bb[1]), pos, font=f_blank, fill=(228, 238, 232, 225))
+            draw.text((cx_p - tw // 2, cy_p - th // 2 - bb[1]), pos, font=f_blank, fill=(235, 245, 238, 235))
             continue
 
         uid = int(slot["user_id"])
@@ -457,57 +434,54 @@ def render_pitch_sync(
         status = slot.get("status", "pending")
         ring_color = STATUS_COLORS.get(status, STATUS_COLORS["pending"])
 
-        # Drop shadow
-        shadow = Image.new("RGBA", (AVATAR_SIZE + 44, AVATAR_SIZE + 44), (0, 0, 0, 0))
-        sdraw = ImageDraw.Draw(shadow, "RGBA")
-        sdraw.ellipse((14, 18, AVATAR_SIZE + 30, AVATAR_SIZE + 34), fill=(0, 0, 0, 165))
-        shadow = shadow.filter(ImageFilter.GaussianBlur(7))
-        img.alpha_composite(shadow, (cx_p - (AVATAR_SIZE + 44) // 2, cy_p - (AVATAR_SIZE + 44) // 2))
+        # Composite shadow
+        img.alpha_composite(base_shadow, (cx_p - shadow_size // 2, cy_p - shadow_size // 2))
         draw = ImageDraw.Draw(img, "RGBA")
 
-        # Outer dark halo + bright colored status ring
+        # Dark outer contrast halo + bright status ring
         rr = AVATAR_SIZE // 2 + RING_PAD
-        draw.ellipse((cx_p - rr - 2, cy_p - rr - 2, cx_p + rr + 2, cy_p + rr + 2), fill=(*OBSIDIAN, 220))
+        draw.ellipse((cx_p - rr - 3, cy_p - rr - 3, cx_p + rr + 3, cy_p + rr + 3), fill=(*OBSIDIAN, 235))
         draw.ellipse((cx_p - rr, cy_p - rr, cx_p + rr, cy_p + rr), fill=(*ring_color, 255))
 
-        # Circular avatar
+        # Crisp circular Discord avatar
         initials = "".join(part[0] for part in name.split()[:2]).upper() or "NR"
         av_img = _make_circular_avatar(avatars.get(uid), AVATAR_SIZE, initials)
         img.alpha_composite(av_img, (cx_p - AVATAR_SIZE // 2, cy_p - AVATAR_SIZE // 2))
         draw = ImageDraw.Draw(img, "RGBA")
 
-        # Corner status badge (check / exclamation / pending dot)
-        _draw_status_badge(draw, cx_p + 37, cy_p + 37, status)
+        # Corner status badge
+        _draw_status_badge(draw, cx_p + 48, cy_p + 48, status)
 
-        # High-contrast mobile nameplate pill (capped at 176px wide so 5-across rows never collide)
-        display_name = _truncate_text(draw, name, f_name, 152)
+        # High-contrast nameplate pill directly underneath avatar
+        display_name = _truncate_text(draw, name, f_name, 184)
         sub_label = f"{pos} • SUB OUT" if status == "sub_out" else pos
-        sub_color = (254, 168, 168, 255) if status == "sub_out" else (*GOLD_LIGHT, 255)
+        sub_color = POS_TEXT_COLOR.get(status, POS_TEXT_COLOR["pending"])
+        pill_fill = PILL_BG.get(status, PILL_BG["pending"])
 
         nb = draw.textbbox((0, 0), display_name, font=f_name)
         sb = draw.textbbox((0, 0), sub_label, font=f_pos)
-        pill_w = min(180, max(max(nb[2] - nb[0], sb[2] - sb[0]) + 26, 102))
-        pill_h = 48
+        pill_w = min(212, max(max(nb[2] - nb[0], sb[2] - sb[0]) + 28, 122))
+        pill_h = 56
         px = cx_p - pill_w // 2
-        py = cy_p + AVATAR_SIZE // 2 + 8
+        py = cy_p + AVATAR_SIZE // 2 + 7
 
         draw.rounded_rectangle(
             (px, py, px + pill_w, py + pill_h),
-            radius=13,
-            fill=(10, 14, 19, 238),
-            outline=(*ring_color, 200),
+            radius=14,
+            fill=pill_fill,
+            outline=(*ring_color, 220),
             width=2,
         )
-        draw.text((cx_p - (nb[2] - nb[0]) // 2, py + 5 - nb[1]), display_name, font=f_name, fill=(250, 252, 255, 255))
-        draw.text((cx_p - (sb[2] - sb[0]) // 2, py + 27 - sb[1]), sub_label, font=f_pos, fill=sub_color)
+        draw.text((cx_p - (nb[2] - nb[0]) // 2, py + 6 - nb[1]), display_name, font=f_name, fill=(252, 253, 255, 255))
+        draw.text((cx_p - (sb[2] - sb[0]) // 2, py + 32 - sb[1]), sub_label, font=f_pos, fill=sub_color)
 
     buf = io.BytesIO()
-    img.convert("RGB").save(buf, format="PNG", optimize=True)
+    img.convert("RGB").save(buf, format="PNG", compress_level=6)
     return buf.getvalue()
 
 
 # ==============================================================================
-# PUBLIC TEAM SHEET VIEW (COMPACT MOBILE LABELS — FITS 1 ROW ON ALL PHONES)
+# PUBLIC TEAM SHEET VIEW (COMPACT MOBILE LABELS — 1 ROW ON PHONES)
 # ==============================================================================
 
 class LineupPublicView(discord.ui.View):
@@ -557,7 +531,7 @@ def build_dm_action_view(lineup_id: str, jump_url: Optional[str], include_action
 
 
 # ==============================================================================
-# THUMB-FRIENDLY SQUAD BUILDER (STAFF ONLY — OPTIMIZED FOR MOBILE & DESKTOP)
+# SQUAD BUILDER (STAFF EPHEMERAL PANEL)
 # ==============================================================================
 
 class LineupBuilderView(discord.ui.View):
@@ -581,12 +555,11 @@ class LineupBuilderView(discord.ui.View):
         channels_txt = ", ".join(f"<#{m['channel_id']}>" for m in posted) if posted else "Draft (not posted yet)"
 
         embed = discord.Embed(
-            title=f"Squad Builder — {data['title']}",
+            title=f"Squad Builder · {data['title']}",
             description=(
-                f"**Type:** `{data.get('match_type', DEFAULT_MATCH_TYPE)}`  •  "
-                f"**Formation:** `{data['formation']}`  •  **XI:** `{filled}/11`\n"
-                f"**Kickoff:** <t:{data['kickoff_ts']}:F> (<t:{data['kickoff_ts']}:R>)\n"
-                f"**Channels:** {channels_txt}\n\n"
+                f"<t:{data['kickoff_ts']}:F> (<t:{data['kickoff_ts']}:R>)\n"
+                f"Formation: **{data['formation']}**  ·  Type: **{data.get('match_type', DEFAULT_MATCH_TYPE)}**  ·  XI: **{filled}/11**\n"
+                f"Posted: {channels_txt}\n\n"
                 f"Editing Slot: **`{self.selected_pos}`** *(auto-advances as you pick)*"
             ),
             color=0xD4AF37,
@@ -635,7 +608,7 @@ class LineupBuilderView(discord.ui.View):
         ch_sel.callback = self._on_post_channels
         self.add_item(ch_sel)
 
-        # Row 3: Primary Mobile Action Row (3 wide buttons — zero truncation)
+        # Row 3: Primary Action Row
         btn_post_here = discord.ui.Button(label="Post Here", style=discord.ButtonStyle.primary, row=3)
         btn_post_here.callback = self._on_post_here
         self.add_item(btn_post_here)
@@ -648,7 +621,7 @@ class LineupBuilderView(discord.ui.View):
         btn_edit.callback = self._on_edit_details
         self.add_item(btn_edit)
 
-        # Row 4: Secondary Mobile Action Row (3 wide buttons — zero truncation)
+        # Row 4: Secondary Action Row
         btn_remove = discord.ui.Button(label=f"Clear {self.selected_pos}", style=discord.ButtonStyle.danger, row=4)
         btn_remove.callback = self._on_remove
         self.add_item(btn_remove)
@@ -726,7 +699,7 @@ class LineupBuilderView(discord.ui.View):
         posted_now, _ = await self.cog.post_to_channels(self.lineup_id, [interaction.channel_id])
         await self._refresh_builder(interaction, regenerate_img=True)
         if not posted_now:
-            await interaction.followup.send("Already posted in this channel (live-synced).", ephemeral=True)
+            await interaction.followup.send("Updated existing sheet in this channel.", ephemeral=True)
 
     async def _on_remove(self, interaction: discord.Interaction):
         await interaction.response.defer()
@@ -783,6 +756,7 @@ class LineupsCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.lineups: Dict[str, dict] = {}
+        self._avatar_cache: Dict[str, bytes] = {}
         self.load_data()
 
         self.bot.add_view(LineupPublicView(self))
@@ -814,7 +788,7 @@ class LineupsCog(commands.Cog):
     def save_data(self) -> None:
         DATA_FILE.write_text(json.dumps(self.lineups, indent=2), encoding="utf-8")
 
-    # --- Native Modal Form (Text Title + 4 Dropdowns via Discord HTTP Callback) ---
+    # --- Native Modal Form (Text Title + 4 Dropdowns) ---
     async def open_details_modal(self, interaction: discord.Interaction, lineup_id: Optional[str] = None) -> None:
         is_edit = lineup_id is not None and lineup_id in self.lineups
         if is_edit:
@@ -842,7 +816,7 @@ class LineupsCog(commands.Cog):
             "type": 4,
             "custom_id": "title",
             "style": 1,
-            "placeholder": "e.g. League Game Night",
+            "placeholder": "e.g. DPL/UFL Night",
             "required": True,
             "max_length": 60,
         }
@@ -995,10 +969,10 @@ class LineupsCog(commands.Cog):
             return in_guild[0][1]
         return None
 
-    # --- Rendering & Avatars ---
+    # --- Rendering & Cached Avatars ---
     async def fetch_avatars(self, guild: Optional[discord.Guild], slots: Dict[str, dict]) -> Dict[int, Optional[bytes]]:
         avatars: Dict[int, Optional[bytes]] = {}
-        urls: Dict[int, str] = {}
+        to_download: Dict[int, str] = {}
 
         for slot in slots.values():
             if not slot or not slot.get("user_id"):
@@ -1011,21 +985,27 @@ class LineupsCog(commands.Cog):
                 except Exception:
                     member = None
             if member and member.display_avatar:
-                urls[uid] = member.display_avatar.with_size(256).url
+                url = member.display_avatar.with_size(256).url
+                if url in self._avatar_cache:
+                    avatars[uid] = self._avatar_cache[url]
+                else:
+                    to_download[uid] = url
 
-        if not urls:
-            return avatars
+        if to_download:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as session:
+                async def _get(uid: int, url: str):
+                    try:
+                        async with session.get(url) as resp:
+                            if resp.status == 200:
+                                raw = await resp.read()
+                                if len(self._avatar_cache) > 200:
+                                    self._avatar_cache.clear()
+                                self._avatar_cache[url] = raw
+                                avatars[uid] = raw
+                    except Exception:
+                        avatars[uid] = None
 
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as session:
-            async def _get(uid: int, url: str):
-                try:
-                    async with session.get(url) as resp:
-                        if resp.status == 200:
-                            avatars[uid] = await resp.read()
-                except Exception:
-                    avatars[uid] = None
-
-            await asyncio.gather(*(_get(u, url) for u, url in urls.items()))
+                await asyncio.gather(*(_get(u, url) for u, url in to_download.items()))
         return avatars
 
     async def render_lineup_png(self, lineup_id: str) -> bytes:
@@ -1034,47 +1014,52 @@ class LineupsCog(commands.Cog):
         avatars = await self.fetch_avatars(guild, data["slots"])
         return await asyncio.to_thread(
             render_pitch_sync,
-            data["title"],
-            data.get("match_type", DEFAULT_MATCH_TYPE),
             data["formation"],
             data["slots"],
             avatars,
         )
 
-    def build_public_embed(self, data: dict) -> discord.Embed:
+    # --- Stacked 2-Embed Public Layout: [Top: Title + Time + Pitch] -> [Bottom: Check-In & Subs] ---
+    def build_public_embeds(self, data: dict) -> List[discord.Embed]:
         slots = data["slots"]
+        mtype = data.get("match_type", DEFAULT_MATCH_TYPE)
         checked = sum(1 for s in slots.values() if s and s.get("status") == "checked_in")
-        sub_out = [f"**{pos}** (<@{s['user_id']}>)" for pos, s in slots.items() if s and s.get("status") == "sub_out"]
         assigned = len(slots)
 
-        embed = discord.Embed(
-            title=data["title"],
+        # Embed 1 (Top): Title & Time on top, full-bleed zoomed pitch immediately below
+        top_embed = discord.Embed(
+            title=f"Lineup · {data['title']}",
             description=(
-                f"**Type:** `{data.get('match_type', DEFAULT_MATCH_TYPE)}`  •  "
-                f"**Formation:** `{data['formation']}`\n"
-                f"**Kickoff:** <t:{data['kickoff_ts']}:F> (<t:{data['kickoff_ts']}:R>)\n"
-                f"**Confirmed:** `{checked}/{assigned}` Checked In"
+                f"<t:{data['kickoff_ts']}:F> (<t:{data['kickoff_ts']}:R>)\n"
+                f"Formation: **{data['formation']}**  ·  **{mtype}**"
             ),
             color=0xD4AF37,
         )
+        top_embed.set_image(url="attachment://lineup.png")
 
-        if sub_out:
-            embed.add_field(name="Sub Out Requested", value=", ".join(sub_out), inline=False)
-
+        # Embed 2 (Directly below pitch): Check-in tally, Sub Out requests, Ready to Sub In
+        sub_out = [f"**{pos}** (<@{s['user_id']}>)" for pos, s in slots.items() if s and s.get("status") == "sub_out"]
         sub_in_ids = data.get("sub_in", [])
         sub_in_txt = ", ".join(f"<@{uid}>" for uid in sub_in_ids) if sub_in_ids else "None yet"
-        embed.add_field(name="Ready to Sub In", value=sub_in_txt, inline=False)
 
-        embed.set_image(url="attachment://lineup.png")
-        embed.set_footer(text="Gold = Pending  •  Green = Checked In  •  Red = Sub Out")
-        return embed
+        lines = [f"**Checked In:** `{checked}/{assigned}`"]
+        if sub_out:
+            lines.append(f"**Sub Out Requested:** {', '.join(sub_out)}")
+        lines.append(f"**Ready to Sub In:** {sub_in_txt}")
+
+        bottom_embed = discord.Embed(
+            description="\n".join(lines),
+            color=0xD4AF37,
+        )
+        bottom_embed.set_footer(text="Gold = Pending  •  Green = Checked In  •  Red = Sub Out")
+        return [top_embed, bottom_embed]
 
     # --- Multi-Channel Posting & Live Sync ---
     async def post_to_channels(self, lineup_id: str, channel_ids: List[int]) -> Tuple[List[int], List[int]]:
         data = self.lineups[lineup_id]
         existing_cids = {int(m["channel_id"]) for m in data.get("messages", [])}
         png_bytes = await self.render_lineup_png(lineup_id)
-        embed = self.build_public_embed(data)
+        embeds = self.build_public_embeds(data)
 
         posted_now: List[int] = []
         skipped: List[int] = []
@@ -1092,7 +1077,7 @@ class LineupsCog(commands.Cog):
                     continue
             try:
                 file = discord.File(io.BytesIO(png_bytes), filename="lineup.png")
-                msg = await channel.send(embed=embed, file=file, view=LineupPublicView(self))
+                msg = await channel.send(embeds=embeds, file=file, view=LineupPublicView(self))
                 data["messages"].append({"channel_id": cid, "message_id": msg.id})
                 posted_now.append(cid)
             except Exception:
@@ -1108,7 +1093,7 @@ class LineupsCog(commands.Cog):
             return
 
         png_bytes = await self.render_lineup_png(lineup_id)
-        embed = self.build_public_embed(data)
+        embeds = self.build_public_embeds(data)
         valid_msgs = []
 
         for m in data["messages"]:
@@ -1119,7 +1104,7 @@ class LineupsCog(commands.Cog):
             try:
                 msg = await channel.fetch_message(int(m["message_id"]))
                 file = discord.File(io.BytesIO(png_bytes), filename="lineup.png")
-                await msg.edit(embed=embed, attachments=[file], view=LineupPublicView(self))
+                await msg.edit(embeds=embeds, attachments=[file], view=LineupPublicView(self))
                 valid_msgs.append(m)
             except discord.NotFound:
                 continue
@@ -1130,70 +1115,52 @@ class LineupsCog(commands.Cog):
             data["messages"] = valid_msgs
             self.save_data()
 
-    # --- Direct Messages (Mobile Lock-Screen Preview + Full Lineup Image) ---
+    # --- Direct Messages (Title & Time on Top -> Zoomed Pitch -> Action Info Below Pitch) ---
     def build_dm_payload(
         self,
         data: dict,
         pos: Optional[str],
         mode: str,
         status: str = "pending",
-    ) -> Tuple[str, discord.Embed]:
+    ) -> Tuple[str, List[discord.Embed]]:
         title = data["title"]
         mtype = data.get("match_type", DEFAULT_MATCH_TYPE)
         form = data["formation"]
         ts = data["kickoff_ts"]
 
+        top_embed = discord.Embed(
+            title=f"Lineup · {title}",
+            description=(
+                f"<t:{ts}:F> (<t:{ts}:R>)\n"
+                f"Formation: **{form}**  ·  **{mtype}**"
+            ),
+            color=0xD4AF37,
+        )
+        top_embed.set_image(url="attachment://lineup.png")
+
         if mode == "callup":
             preview = f"**Squad Call-Up:** Starting **{pos}** — **{title}** ({mtype})"
-            heading = "NEXUS ROYALS FC • SQUAD CALL-UP"
-            body = (
-                f"You are in the Starting XI for **{title}** (`{mtype}`).\n\n"
-                f"**Position:** `{pos}` (`{form}`)\n"
-                f"**Kickoff:** <t:{ts}:F> (<t:{ts}:R>)\n\n"
-                "Tap **Check In** or **Sub Out** below."
-            )
+            body = f"**Squad Call-Up:** You are starting at **`{pos}`**.\nTap **Check In** or **Sub Out** below."
         elif mode == "reminder_pending":
             preview = f"**3-Hour Reminder:** Please Check In at **{pos}** — **{title}**"
-            heading = "NEXUS ROYALS FC • CHECK-IN REMINDER"
-            body = (
-                f"**{title}** (`{mtype}`) kicks off <t:{ts}:R> (<t:{ts}:F>).\n\n"
-                f"You are still **Pending** at **`{pos}`** — please confirm below."
-            )
+            body = f"**3-Hour Reminder:** You are still **Pending** at **`{pos}`** — please confirm below."
         elif mode == "reminder_confirmed":
             preview = f"**3 Hours to Kickoff:** Confirmed at **{pos}** — **{title}**"
-            heading = "NEXUS ROYALS FC • 3 HOURS TO KICKOFF"
-            body = (
-                f"**{title}** (`{mtype}`) starts <t:{ts}:R> (<t:{ts}:F>).\n"
-                f"You are confirmed at **`{pos}`**."
-            )
+            body = f"**3 Hours to Kickoff:** You are confirmed at **`{pos}`**."
         elif mode == "reminder_subin":
             preview = f"**Sub Cover Alert:** Spots open for **{title}**"
-            heading = "NEXUS ROYALS FC • SUB COVER NEEDED"
-            body = (
-                f"**{title}** (`{mtype}`) kicks off <t:{ts}:R> (<t:{ts}:F>).\n"
-                "Spots are open or marked Sub Out — stay ready if called in."
-            )
+            body = "**Sub Cover Needed:** Open or sub-out spots on the sheet — stay ready if called in."
         elif mode == "kickoff":
             preview = f"**KICKOFF NOW:** **{title}** — Playing **{pos}**! Head to lobby."
-            heading = "NEXUS ROYALS FC • KICKOFF IS NOW"
-            body = (
-                f"**{title}** (`{mtype}`) is starting right now!\n\n"
-                f"**Your Position:** `{pos}` (`{form}`)\n"
-                "Head to the club lobby and voice channel now."
-            )
+            body = f"**KICKOFF IS NOW:** Playing **`{pos}`** — head to the club lobby and voice channel now."
         else:
             status_label = "Checked In" if status == "checked_in" else "Sub Out Requested"
             preview = f"**{status_label}:** **{pos}** — **{title}**"
-            heading = f"NEXUS ROYALS FC • {status_label.upper()}"
-            body = (
-                f"Status updated to **{status_label}** at **`{pos}`** for **{title}**.\n"
-                f"**Kickoff:** <t:{ts}:F> (<t:{ts}:R>)"
-            )
+            body = f"**Status Updated:** **`{pos}`** is now **{status_label}**."
 
-        embed = discord.Embed(title=heading, description=body, color=0xD4AF37)
-        embed.set_image(url="attachment://lineup.png")
-        embed.set_footer(text="Gold = Pending  •  Green = Checked In  •  Red = Sub Out")
-        return preview, embed
+        bottom_embed = discord.Embed(description=body, color=0xD4AF37)
+        bottom_embed.set_footer(text="Gold = Pending  •  Green = Checked In  •  Red = Sub Out")
+        return preview, [top_embed, bottom_embed]
 
     async def send_squad_dms(self, lineup_id: str, mode: str) -> Tuple[int, List[int]]:
         data = self.lineups.get(lineup_id)
@@ -1235,10 +1202,10 @@ class LineupsCog(commands.Cog):
                     continue
 
             try:
-                preview, embed = self.build_dm_payload(data, pos, dm_mode, status)
+                preview, embeds = self.build_dm_payload(data, pos, dm_mode, status)
                 file = discord.File(io.BytesIO(png_bytes), filename="lineup.png")
                 view = build_dm_action_view(lineup_id, jump_url, include_actions=include_actions)
-                await user.send(content=preview, embed=embed, file=file, view=view)
+                await user.send(content=preview, embeds=embeds, file=file, view=view)
                 sent += 1
             except Exception:
                 failed.append(uid)
@@ -1251,10 +1218,10 @@ class LineupsCog(commands.Cog):
                 for uid in data.get("sub_in", []):
                     try:
                         user = self.bot.get_user(uid) or await self.bot.fetch_user(uid)
-                        preview, embed = self.build_dm_payload(data, None, "reminder_subin")
+                        preview, embeds = self.build_dm_payload(data, None, "reminder_subin")
                         file = discord.File(io.BytesIO(png_bytes), filename="lineup.png")
                         view = build_dm_action_view(lineup_id, jump_url, include_actions=False)
-                        await user.send(content=preview, embed=embed, file=file, view=view)
+                        await user.send(content=preview, embeds=embeds, file=file, view=view)
                     except Exception:
                         pass
 
@@ -1309,7 +1276,6 @@ class LineupsCog(commands.Cog):
     # --- Modal Submissions & Persistent DM Button Listener ---
     @commands.Cog.listener()
     async def on_interaction(self, interaction: discord.Interaction):
-        # 1. Handle Create / Edit Modal Submit
         if interaction.type == discord.InteractionType.modal_submit:
             custom_id = (interaction.data or {}).get("custom_id", "")
             if not custom_id.startswith("nrfc_modal:"):
@@ -1385,7 +1351,6 @@ class LineupsCog(commands.Cog):
                     )
                 return
 
-        # 2. Handle DM Check-In / Sub-Out Buttons
         if interaction.type != discord.InteractionType.component:
             return
         custom_id = (interaction.data or {}).get("custom_id", "")
@@ -1416,10 +1381,10 @@ class LineupsCog(commands.Cog):
         await self.refresh_all_channel_messages(lineup_id)
 
         png_bytes = await self.render_lineup_png(lineup_id)
-        preview, embed = self.build_dm_payload(data, starter_pos, "updated", new_status)
+        preview, embeds = self.build_dm_payload(data, starter_pos, "updated", new_status)
         file = discord.File(io.BytesIO(png_bytes), filename="lineup.png")
         view = build_dm_action_view(lineup_id, self.get_primary_jump_url(data), include_actions=True)
-        await interaction.edit_original_response(content=preview, embed=embed, attachments=[file], view=view)
+        await interaction.edit_original_response(content=preview, embeds=embeds, attachments=[file], view=view)
 
     # --- Automated 3-Hour & Exact Kickoff DM Loop ---
     @tasks.loop(seconds=30)

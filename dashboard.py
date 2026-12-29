@@ -1,4 +1,6 @@
-from typing import List
+import asyncio
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional
 
 import discord
 from discord import app_commands
@@ -8,6 +10,119 @@ from availability import format_week_range, get_week_monday
 from welcome import build_welcome_embed, build_welcome_view
 
 GOLD_COLOR = 0xD4AF37
+
+
+async def purge_channel_messages(
+    interaction: discord.Interaction,
+    amount: int,
+    target_member: Optional[discord.Member] = None,
+    include_pinned: bool = False,
+) -> None:
+    channel = interaction.channel
+    if not isinstance(channel, (discord.TextChannel, discord.Thread, discord.VoiceChannel)):
+        await interaction.response.send_message(
+            "Message clearing is only supported in server text channels and threads.",
+            ephemeral=True,
+        )
+        return
+
+    me = interaction.guild.me if interaction.guild else None
+    if me:
+        perms = channel.permissions_for(me)
+        if not perms.manage_messages or not perms.read_message_history:
+            await interaction.response.send_message(
+                "The bot needs **Manage Messages** and **Read Message History** permissions in this channel.",
+                ephemeral=True,
+            )
+            return
+
+    await interaction.response.defer(ephemeral=True)
+
+    scan_limit = min(max(amount * (6 if target_member else 2), 50), 500)
+    to_delete: List[discord.Message] = []
+    skipped_pins = 0
+
+    try:
+        async for msg in channel.history(limit=scan_limit):
+            if not include_pinned and msg.pinned:
+                skipped_pins += 1
+                continue
+            if target_member and msg.author.id != target_member.id:
+                continue
+            to_delete.append(msg)
+            if len(to_delete) >= amount:
+                break
+    except Exception as e:
+        await interaction.followup.send(f"Could not read channel history: `{e}`", ephemeral=True)
+        return
+
+    if not to_delete:
+        note = "No matching messages found to delete"
+        if skipped_pins:
+            note += f" (skipped **{skipped_pins}** pinned message(s))"
+        await interaction.followup.send(note + ".", ephemeral=True)
+        return
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=13, hours=23)
+    recent = [m for m in to_delete if m.created_at > cutoff]
+    older = [m for m in to_delete if m.created_at <= cutoff]
+
+    deleted_count = 0
+    try:
+        for i in range(0, len(recent), 100):
+            chunk = recent[i : i + 100]
+            if len(chunk) == 1:
+                await chunk[0].delete()
+            else:
+                await channel.delete_messages(chunk)
+            deleted_count += len(chunk)
+
+        # Discord requires messages >=14 days old to be deleted individually
+        older_cap = older[:20]
+        for old_msg in older_cap:
+            try:
+                await old_msg.delete()
+                deleted_count += 1
+                await asyncio.sleep(0.35)
+            except Exception:
+                pass
+    except Exception as e:
+        await interaction.followup.send(
+            f"Deleted **{deleted_count}** message(s) before encountering an error: `{e}`",
+            ephemeral=True,
+        )
+        return
+
+    parts = [f"Deleted **{deleted_count}** message(s) in {channel.mention}."]
+    if target_member:
+        parts[0] = f"Deleted **{deleted_count}** message(s) from {target_member.mention} in {channel.mention}."
+    if skipped_pins:
+        parts.append(f"*(Skipped {skipped_pins} pinned message(s))*")
+    if len(older) > 20:
+        parts.append("*(Stopped at 20 messages older than 14 days due to Discord's bulk-delete age limit — run again if needed.)*")
+
+    await interaction.followup.send(" ".join(parts), ephemeral=True)
+
+
+class ClearMessagesModal(discord.ui.Modal, title="Clear Recent Messages"):
+    amount_input = discord.ui.TextInput(
+        label="Number of messages to delete (1–200)",
+        placeholder="e.g. 3, 5, 25, or 100",
+        min_length=1,
+        max_length=3,
+        required=True,
+    )
+
+    async def on_submit(self, interaction: discord.Interaction):
+        raw = self.amount_input.value.strip()
+        if not raw.isdigit():
+            await interaction.response.send_message("Please enter a valid whole number between **1** and **200**.", ephemeral=True)
+            return
+        amount = int(raw)
+        if amount < 1 or amount > 200:
+            await interaction.response.send_message("Please choose a number between **1** and **200**.", ephemeral=True)
+            return
+        await purge_channel_messages(interaction, amount=amount)
 
 
 class NRFCStaffDashboardView(discord.ui.View):
@@ -118,6 +233,11 @@ class NRFCStaffDashboardView(discord.ui.View):
             ephemeral=True,
         )
 
+    # --- Row 4: Moderation ---
+    @discord.ui.button(label="Clear Messages", style=discord.ButtonStyle.danger, row=4)
+    async def btn_clear_messages(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(ClearMessagesModal())
+
 
 class DashboardCog(commands.Cog):
     club_group = app_commands.Group(
@@ -137,14 +257,35 @@ class DashboardCog(commands.Cog):
             description=(
                 "**Lineups** — Create a sheet, edit the latest, or send reminders.\n"
                 "**Schedule** — Check today's availability, post the week, DM non-responders, or preview.\n"
-                "**Club** — View automation status, staff alert roles, or preview welcome.\n\n"
-                "*Direct commands: `/lineup` · `/schedule` · `/club`*"
+                "**Club & Mod** — View automation status, staff roles, welcome card, or clear messages.\n\n"
+                "*Direct commands: `/lineup` · `/schedule` · `/club` · `/clear`*"
             ),
             color=GOLD_COLOR,
         )
         if interaction.guild and interaction.guild.icon:
             embed.set_author(name="NEXUS ROYALS FC", icon_url=interaction.guild.icon.url)
         await interaction.response.send_message(embed=embed, view=NRFCStaffDashboardView(self.bot), ephemeral=True)
+
+    @app_commands.command(name="clear", description="Delete a chosen number of recent messages in this channel")
+    @app_commands.default_permissions(manage_messages=True)
+    @app_commands.describe(
+        amount="How many messages to delete (1–200, e.g. 3, 5, 100)",
+        member="Optional: Only delete messages sent by this user",
+        include_pinned="Optional: Also delete pinned messages (defaults to False)",
+    )
+    async def clear_messages(
+        self,
+        interaction: discord.Interaction,
+        amount: app_commands.Range[int, 1, 200],
+        member: Optional[discord.Member] = None,
+        include_pinned: bool = False,
+    ):
+        await purge_channel_messages(
+            interaction,
+            amount=amount,
+            target_member=member,
+            include_pinned=include_pinned,
+        )
 
     @club_group.command(name="staff-add", description="Add an Admin or Management role to receive Sub Out & 1-Hour Warning DMs")
     @app_commands.describe(role="Select the Admin or Management role to alert")

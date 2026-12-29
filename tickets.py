@@ -5,10 +5,12 @@ import io
 import json
 from pathlib import Path
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 DATA_PATH = Path(__file__).parent / "tickets_data.json"
 START_NUMBER = 350
+INACTIVITY_PING_HOURS = 5
+AUTO_CLOSE_HOURS = 24
 ROYAL_GOLD = 0xD4AF37
 COLOR_CLOSED = 0xE67E22
 
@@ -24,6 +26,18 @@ def load_data() -> dict:
 
 def save_data(data: dict) -> None:
     DATA_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def parse_iso_utc(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except ValueError:
+        return None
 
 
 def get_guild_cfg(guild_id: int) -> dict:
@@ -309,6 +323,7 @@ async def open_new_ticket(
         topic=f"Nexus Royals FC Ticket #{num} | Section: {section_label} | Opened by {user} ({user.id})",
     )
 
+    now_iso = datetime.now(timezone.utc).isoformat()
     welcome_embed = discord.Embed(
         title=f"{section_label} - Ticket #{num}",
         description=f"Welcome {user.mention}.\n\n{prompt_text}",
@@ -320,7 +335,9 @@ async def open_new_ticket(
     welcome_embed.add_field(name="Section", value=section_label, inline=True)
     welcome_embed.add_field(name="Status", value="Open", inline=True)
     welcome_embed.add_field(name="Claimed By", value="Unclaimed", inline=True)
-    welcome_embed.set_footer(text=f"Ticket #{num} | Use the buttons below to manage this ticket")
+    welcome_embed.set_footer(
+        text=f"Ticket #{num} | Inactive tickets ping every {INACTIVITY_PING_HOURS}h and close after {AUTO_CLOSE_HOURS}h"
+    )
 
     mentions = f"{user.mention}" + (f" {staff_role.mention}" if staff_role else "")
     starter_msg = await ticket_ch.send(
@@ -342,7 +359,11 @@ async def open_new_ticket(
             "claimed_by": None,
             "close_reason": None,
             "starter_message_id": starter_msg.id,
-            "opened_at": datetime.now(timezone.utc).isoformat(),
+            "opened_at": now_iso,
+            "last_owner_activity": now_iso,
+            "last_ping_at": None,
+            "ping_count": 0,
+            "auto_close_paused": False,
         },
     )
 
@@ -353,7 +374,7 @@ async def open_new_ticket(
 
 async def execute_close_ticket(
     channel: discord.TextChannel,
-    actor: discord.Member,
+    actor: discord.abc.User,
     reason: str | None = None,
 ) -> None:
     meta = get_ticket_meta(channel.id)
@@ -627,8 +648,12 @@ class TicketClosedStaffView(discord.ui.View):
             return
 
         await interaction.response.defer()
+        now_iso = datetime.now(timezone.utc).isoformat()
         meta["status"] = "open"
         meta["close_reason"] = None
+        meta["last_owner_activity"] = now_iso
+        meta["last_ping_at"] = None
+        meta["ping_count"] = 0
         set_ticket_meta(interaction.channel.id, meta)
 
         user_ids = [meta["owner_id"]] + meta.get("added_users", [])
@@ -734,6 +759,82 @@ class TicketSystem(commands.Cog):
         self.bot.add_view(TicketActiveView())
         self.bot.add_view(TicketConfirmCloseView())
         self.bot.add_view(TicketClosedStaffView())
+        if not self.check_inactive_tickets.is_running():
+            self.check_inactive_tickets.start()
+
+    async def cog_unload(self):
+        self.check_inactive_tickets.cancel()
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if message.author.bot or not message.guild:
+            return
+        meta = get_ticket_meta(message.channel.id)
+        if not meta or meta.get("status") != "open":
+            return
+        if message.author.id == meta.get("owner_id"):
+            meta["last_owner_activity"] = datetime.now(timezone.utc).isoformat()
+            meta["last_ping_at"] = None
+            meta["ping_count"] = 0
+            set_ticket_meta(message.channel.id, meta)
+
+    @tasks.loop(minutes=5)
+    async def check_inactive_tickets(self):
+        now = datetime.now(timezone.utc)
+        data = load_data()
+        tickets = list(data.get("tickets", {}).items())
+
+        for cid, meta in tickets:
+            if meta.get("status") != "open" or meta.get("auto_close_paused"):
+                continue
+
+            guild = self.bot.get_guild(meta.get("guild_id"))
+            if guild is None:
+                continue
+            channel = guild.get_channel(int(cid))
+            if channel is None:
+                delete_ticket_meta(int(cid))
+                continue
+
+            last_activity = parse_iso_utc(meta.get("last_owner_activity")) or parse_iso_utc(
+                meta.get("opened_at")
+            )
+            if last_activity is None:
+                meta["last_owner_activity"] = now.isoformat()
+                set_ticket_meta(channel.id, meta)
+                continue
+
+            inactive_seconds = (now - last_activity).total_seconds()
+            try:
+                if inactive_seconds >= AUTO_CLOSE_HOURS * 3600:
+                    await execute_close_ticket(
+                        channel,
+                        guild.me,
+                        reason=f"Auto-closed after {AUTO_CLOSE_HOURS} hours of inactivity.",
+                    )
+                elif inactive_seconds >= INACTIVITY_PING_HOURS * 3600:
+                    last_ping = parse_iso_utc(meta.get("last_ping_at"))
+                    if (
+                        last_ping is None
+                        or (now - last_ping).total_seconds() >= INACTIVITY_PING_HOURS * 3600
+                    ):
+                        hours_left = max(
+                            1,
+                            round((AUTO_CLOSE_HOURS * 3600 - inactive_seconds) / 3600),
+                        )
+                        await channel.send(
+                            f"<@{meta['owner_id']}> Reminder: you have not replied in this ticket. "
+                            f"Please respond if you still need assistance, or this ticket will automatically close in about {hours_left} hour(s)."
+                        )
+                        meta["last_ping_at"] = now.isoformat()
+                        meta["ping_count"] = int(meta.get("ping_count", 0)) + 1
+                        set_ticket_meta(channel.id, meta)
+            except discord.HTTPException:
+                continue
+
+    @check_inactive_tickets.before_loop
+    async def before_check_inactive_tickets(self):
+        await self.bot.wait_until_ready()
 
     @commands.command(name="ticketstaff")
     @commands.has_permissions(administrator=True)
@@ -782,6 +883,29 @@ class TicketSystem(commands.Cog):
             await ctx.message.delete()
         except discord.HTTPException:
             pass
+
+    @commands.command(name="tpause")
+    async def ticket_pause_autoclose(self, ctx: commands.Context):
+        """Pause or resume 5-hour reminders and auto-close for this ticket."""
+        meta = get_ticket_meta(ctx.channel.id)
+        if not meta or meta.get("status") != "open":
+            await ctx.send("Run this command inside an open ticket channel.")
+            return
+        if not is_staff_member(ctx.author, get_guild_cfg(ctx.guild.id)):
+            await ctx.send("Only club staff can pause or resume auto-close.")
+            return
+
+        paused = not bool(meta.get("auto_close_paused", False))
+        meta["auto_close_paused"] = paused
+        if not paused:
+            meta["last_owner_activity"] = datetime.now(timezone.utc).isoformat()
+            meta["last_ping_at"] = None
+        set_ticket_meta(ctx.channel.id, meta)
+
+        if paused:
+            await ctx.send("Auto-close and 5-hour reminders are now paused for this ticket.")
+        else:
+            await ctx.send("Auto-close and 5-hour reminders have been resumed for this ticket.")
 
     @commands.command(name="tadd")
     async def ticket_add_user(self, ctx: commands.Context, member: discord.Member):

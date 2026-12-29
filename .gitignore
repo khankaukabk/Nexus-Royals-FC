@@ -3,3 +3,5 @@ __pycache__/
 *.pyc
 .DS_Store
 tickets_data.json
+lineups_data.json
+.fonts/

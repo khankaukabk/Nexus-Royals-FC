@@ -7,7 +7,12 @@ from discord import app_commands
 from discord.ext import commands
 
 from availability import format_week_range, get_week_monday
-from welcome import build_welcome_embed, build_welcome_view
+from welcome import (
+    build_welcome_embed,
+    build_welcome_view,
+    check_auto_channels_status,
+    format_leave_message,
+)
 
 GOLD_COLOR = 0xD4AF37
 
@@ -77,7 +82,6 @@ async def purge_channel_messages(
                 await channel.delete_messages(chunk)
             deleted_count += len(chunk)
 
-        # Discord requires messages >=14 days old to be deleted individually
         older_cap = older[:20]
         for old_msg in older_cap:
             try:
@@ -201,7 +205,7 @@ class NRFCStaffDashboardView(discord.ui.View):
             return
         await cog.open_test_preview(interaction)
 
-    # --- Row 3: Club Settings (3 buttons) ---
+    # --- Row 3: Club Status & Moderation (3 buttons) ---
     @discord.ui.button(label="Schedule Status", style=discord.ButtonStyle.secondary, row=3)
     async def btn_sched_status(self, interaction: discord.Interaction, button: discord.ui.Button):
         cog = self.bot.get_cog("AvailabilityCog")
@@ -209,7 +213,8 @@ class NRFCStaffDashboardView(discord.ui.View):
             await interaction.response.send_message("Schedule module not loaded.", ephemeral=True)
             return
         txt = await cog.build_status_text(interaction.guild)
-        await interaction.response.send_message(txt, ephemeral=True)
+        auto_txt = check_auto_channels_status(interaction.guild)
+        await interaction.response.send_message(f"{txt}\n\n**Join & Leave Channels**\n{auto_txt}", ephemeral=True)
 
     @discord.ui.button(label="Staff Roles", style=discord.ButtonStyle.secondary, row=3)
     async def btn_staff_roles(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -220,29 +225,45 @@ class NRFCStaffDashboardView(discord.ui.View):
         txt = await cog.build_staff_roles_text(interaction.guild)
         await interaction.response.send_message(txt, ephemeral=True)
 
-    @discord.ui.button(label="Test Welcome", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="Clear Messages", style=discord.ButtonStyle.danger, row=3)
+    async def btn_clear_messages(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(ClearMessagesModal())
+
+    # --- Row 4: Welcome & Leave Previews (2 buttons) ---
+    @discord.ui.button(label="Test Welcome", style=discord.ButtonStyle.secondary, row=4)
     async def btn_test_welcome(self, interaction: discord.Interaction, button: discord.ui.Button):
         member = interaction.user
         if not isinstance(member, discord.Member):
             await interaction.response.send_message("Run this inside the server.", ephemeral=True)
             return
+        status_note = check_auto_channels_status(member.guild)
         await interaction.response.send_message(
-            content=f"Welcome to **Nexus Royals FC**, {member.mention}!",
+            content=f"{status_note}\n\nWelcome to **Nexus Royals FC**, {member.mention}!",
             embed=build_welcome_embed(member),
             view=build_welcome_view(member.guild.id),
+            allowed_mentions=discord.AllowedMentions.none(),
             ephemeral=True,
         )
 
-    # --- Row 4: Moderation ---
-    @discord.ui.button(label="Clear Messages", style=discord.ButtonStyle.danger, row=4)
-    async def btn_clear_messages(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(ClearMessagesModal())
+    @discord.ui.button(label="Test Leave", style=discord.ButtonStyle.secondary, row=4)
+    async def btn_test_leave(self, interaction: discord.Interaction, button: discord.ui.Button):
+        member = interaction.user
+        if not isinstance(member, discord.Member):
+            await interaction.response.send_message("Run this inside the server.", ephemeral=True)
+            return
+        sample = format_leave_message(member, simulated_delta=-1)
+        status_note = check_auto_channels_status(member.guild)
+        await interaction.response.send_message(
+            content=f"**Leave Alert Preview:**\n{sample}\n\n**Auto-Channel Check:**\n{status_note}",
+            allowed_mentions=discord.AllowedMentions.none(),
+            ephemeral=True,
+        )
 
 
 class DashboardCog(commands.Cog):
     club_group = app_commands.Group(
         name="club",
-        description="Manage Nexus Royals FC staff alert roles and welcome preview",
+        description="Manage Nexus Royals FC staff alert roles and welcome/leave previews",
         default_permissions=discord.Permissions(manage_messages=True),
     )
 
@@ -257,7 +278,7 @@ class DashboardCog(commands.Cog):
             description=(
                 "**Lineups** — Create a sheet, edit the latest, or send reminders.\n"
                 "**Schedule** — Check today's availability, post the week, DM non-responders, or preview.\n"
-                "**Club & Mod** — View automation status, staff roles, welcome card, or clear messages.\n\n"
+                "**Club & Mod** — Check status, staff roles, clear messages, or preview welcome & leave alerts.\n\n"
                 "*Direct commands: `/lineup` · `/schedule` · `/club` · `/clear`*"
             ),
             color=GOLD_COLOR,
@@ -346,10 +367,26 @@ class DashboardCog(commands.Cog):
         if not isinstance(member, discord.Member):
             await interaction.response.send_message("Run this inside the server.", ephemeral=True)
             return
+        status_note = check_auto_channels_status(member.guild)
         await interaction.response.send_message(
-            content=f"Welcome to **Nexus Royals FC**, {member.mention}!",
+            content=f"{status_note}\n\nWelcome to **Nexus Royals FC**, {member.mention}!",
             embed=build_welcome_embed(member),
             view=build_welcome_view(member.guild.id),
+            allowed_mentions=discord.AllowedMentions.none(),
+            ephemeral=True,
+        )
+
+    @club_group.command(name="leave-test", description="Preview the management leave alert and check channel permissions")
+    async def club_leave_test(self, interaction: discord.Interaction):
+        member = interaction.user
+        if not isinstance(member, discord.Member):
+            await interaction.response.send_message("Run this inside the server.", ephemeral=True)
+            return
+        sample = format_leave_message(member, simulated_delta=-1)
+        status_note = check_auto_channels_status(member.guild)
+        await interaction.response.send_message(
+            content=f"**Leave Alert Preview:**\n{sample}\n\n**Auto-Channel Check:**\n{status_note}",
+            allowed_mentions=discord.AllowedMentions.none(),
             ephemeral=True,
         )
 

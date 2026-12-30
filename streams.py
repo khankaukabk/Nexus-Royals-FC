@@ -744,5 +744,82 @@ class StreamsCog(commands.Cog):
         await interaction.followup.send(**kwargs)
 
 
+    @commands.command(name="stream_preview")
+    @commands.has_permissions(manage_messages=True)
+    async def prefix_stream_preview(self, ctx: commands.Context):
+        sample_info = {
+            "is_live": True,
+            "display_name": ctx.author.display_name,
+            "title": "NEXUS ROYALS FC · Matchday Scrims & NACL Prep",
+            "game": "EA Sports FC 27",
+            "viewers": 24,
+            "avatar_url": ctx.author.display_avatar.url,
+            "thumbnail_url": None,
+            "url": "https://www.twitch.tv/",
+        }
+        content, embed, file_obj, view = await self.build_stream_card(
+            ctx.guild, "tiktok", ctx.author.name, sample_info, member_id=ctx.author.id
+        )
+        kwargs = {"content": content, "embed": embed, "view": view}
+        if file_obj:
+            kwargs["file"] = file_obj
+        await ctx.send(**kwargs)
+
+    @commands.command(name="stream_add")
+    @commands.has_permissions(manage_messages=True)
+    async def prefix_stream_add(self, ctx: commands.Context, platform: str, handle: str, member: Optional[discord.Member] = None):
+        plat = platform.strip().lower()
+        if plat not in PLATFORM_LABELS:
+            await ctx.send("Platform must be one of: `twitch`, `tiktok`, `youtube`, `kick`.")
+            return
+        clean = clean_stream_handle(plat, handle)
+        gcfg = self._guild_cfg(ctx.guild.id)
+        if any(s["platform"] == plat and s["handle"].lower() == clean.lower() for s in gcfg["streamers"]):
+            await ctx.send(f"**{clean}** ({PLATFORM_LABELS[plat]}) is already tracked.")
+            return
+        gcfg["streamers"].append({
+            "platform": plat,
+            "handle": clean,
+            "member_id": member.id if member else None,
+            "is_live": False,
+            "offline_strikes": 0,
+            "last_stream_id": "",
+            "last_posted_ts": 0,
+        })
+        self._save_data()
+        await ctx.send(f"Added **{clean}** on **{PLATFORM_LABELS[plat]}** to auto-live tracking.")
+
+    @commands.command(name="stream_check")
+    @commands.has_permissions(manage_messages=True)
+    async def prefix_stream_check(self, ctx: commands.Context, platform: str, handle: str):
+        plat = platform.strip().lower()
+        if plat not in PLATFORM_LABELS:
+            await ctx.send("Platform must be one of: `twitch`, `tiktok`, `youtube`, `kick`.")
+            return
+        clean = clean_stream_handle(plat, handle)
+        info = await self.check_platform_live(plat, clean)
+        if not info.get("is_live"):
+            await ctx.send(f"**{clean}** is currently **offline** on **{PLATFORM_LABELS[plat]}**.")
+            return
+        content, embed, file_obj, view = await self.build_stream_card(ctx.guild, plat, clean, info)
+        kwargs = {"content": content, "embed": embed, "view": view}
+        if file_obj:
+            kwargs["file"] = file_obj
+        await ctx.send(**kwargs)
+
+    @commands.command(name="stream_list")
+    @commands.has_permissions(manage_messages=True)
+    async def prefix_stream_list(self, ctx: commands.Context):
+        streamers = self._guild_cfg(ctx.guild.id).get("streamers", [])
+        if not streamers:
+            await ctx.send("No streamers tracked yet. Example: `!stream_add tiktok @username`")
+            return
+        lines = [
+            f"• {'🔴 LIVE' if s.get('is_live') else '⚫ Offline'} · **{PLATFORM_LABELS.get(s['platform'], s['platform'])}** — {s['handle']}"
+            for s in streamers
+        ]
+        await ctx.send("\n".join(lines))
+
+
 async def setup(bot: commands.Bot):
     await bot.add_cog(StreamsCog(bot))

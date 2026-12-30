@@ -29,6 +29,22 @@ async def on_ready():
     if not getattr(bot, "_dashboard_loaded", False):
         bot._dashboard_loaded = True
         await bot.load_extension("dashboard")
+        for _ext in ("streams", "proclubs"):
+            if _ext not in bot.extensions:
+                try:
+                    await bot.load_extension(_ext)
+                    print(f"[NRFC] Loaded extension: {_ext}", flush=True)
+                except Exception as _e:
+                    import traceback
+                    print(f"[NRFC] Failed to load {_ext}: {_e}", flush=True)
+                    traceback.print_exc()
+        for _g in bot.guilds:
+            try:
+                bot.tree.copy_global_to(guild=_g)
+                _synced = await bot.tree.sync(guild=_g)
+                print(f"[NRFC] Final sync {len(_synced)} commands to {_g.name}: {[c.name for c in _synced]}", flush=True)
+            except Exception as _se:
+                print(f"[NRFC] Final sync failed for {_g.name}: {_se}", flush=True)
     await bot.change_presence(
         activity=discord.Activity(type=discord.ActivityType.watching, name="Nexus Royals FC")
     )

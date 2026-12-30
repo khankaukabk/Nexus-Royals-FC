@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -699,6 +700,101 @@ class ProClubsCog(commands.Cog):
         await interaction.response.send_message(
             f"Saved EA Friendly Match config: **{cfg['club_name']}** (`{cfg['platform']}`) → {mgmt_ch.mention if mgmt_ch else 'management channel'}.",
             ephemeral=True,
+        )
+
+
+    @commands.command(name="ea_preview")
+    @commands.has_permissions(manage_messages=True)
+    async def prefix_ea_preview(self, ctx: commands.Context):
+        now_ts = int(time.time())
+        sample_report = {
+            "match_id": "94827104",
+            "timestamp": now_ts,
+            "date_label": "30 December 2026  ·  9:30 PM EST",
+            "our_name": "Nexus Royals FC",
+            "opp_name": "Cowabunga",
+            "our_goals": 3,
+            "opp_goals": 0,
+            "result_label": "VICTORY",
+            "tot_shots": 8,
+            "tot_passes": 68,
+            "tot_psr": 74,
+            "tot_tackles": 7,
+            "motm_name": "Ez",
+            "motm_rating": 8.4,
+            "players": [
+                {"name": "S. koba4kov", "group": "Goalkeepers", "rating": 7.1, "goals": 0, "assists": 0, "shots": 0, "passes_made": 4, "pass_att": 5, "psr": 80, "tackles_made": 0, "tackle_att": 0, "tkl_pct": 0, "saves": 4, "clean_sheet": 1, "is_motm": False},
+                {"name": "sosa", "group": "Defenders", "rating": 7.5, "goals": 0, "assists": 0, "shots": 0, "passes_made": 8, "pass_att": 10, "psr": 80, "tackles_made": 2, "tackle_att": 3, "tkl_pct": 67, "saves": 0, "clean_sheet": 1, "is_motm": False},
+                {"name": "Szoboszlai", "group": "Defenders", "rating": 7.3, "goals": 0, "assists": 0, "shots": 0, "passes_made": 7, "pass_att": 9, "psr": 78, "tackles_made": 1, "tackle_att": 1, "tkl_pct": 100, "saves": 0, "clean_sheet": 1, "is_motm": False},
+                {"name": "rin itoshi", "group": "Defenders", "rating": 7.3, "goals": 0, "assists": 0, "shots": 0, "passes_made": 6, "pass_att": 8, "psr": 75, "tackles_made": 1, "tackle_att": 2, "tkl_pct": 50, "saves": 0, "clean_sheet": 1, "is_motm": False},
+                {"name": "Ez", "group": "Midfielders", "rating": 8.4, "goals": 1, "assists": 1, "shots": 2, "passes_made": 17, "pass_att": 19, "psr": 89, "tackles_made": 2, "tackle_att": 2, "tkl_pct": 100, "saves": 0, "clean_sheet": 1, "is_motm": True},
+                {"name": "DIABLO", "group": "Midfielders", "rating": 7.5, "goals": 0, "assists": 1, "shots": 1, "passes_made": 12, "pass_att": 19, "psr": 63, "tackles_made": 1, "tackle_att": 2, "tkl_pct": 50, "saves": 0, "clean_sheet": 1, "is_motm": False},
+                {"name": "ZeRo", "group": "Midfielders", "rating": 7.2, "goals": 0, "assists": 0, "shots": 0, "passes_made": 9, "pass_att": 13, "psr": 69, "tackles_made": 0, "tackle_att": 1, "tkl_pct": 0, "saves": 0, "clean_sheet": 1, "is_motm": False},
+                {"name": "HAZLAND", "group": "Forwards", "rating": 7.7, "goals": 1, "assists": 0, "shots": 3, "passes_made": 3, "pass_att": 4, "psr": 75, "tackles_made": 0, "tackle_att": 0, "tkl_pct": 0, "saves": 0, "clean_sheet": 1, "is_motm": False},
+                {"name": "tortuganinja", "group": "Forwards", "rating": 7.1, "goals": 1, "assists": 0, "shots": 2, "passes_made": 2, "pass_att": 4, "psr": 50, "tackles_made": 0, "tackle_att": 0, "tkl_pct": 0, "saves": 0, "clean_sheet": 1, "is_motm": False},
+            ],
+        }
+        png = await asyncio.to_thread(render_friendly_report_sync, sample_report)
+        file_obj = discord.File(io.BytesIO(png), filename="friendly_report_preview.png")
+        embed = discord.Embed(
+            title="Friendly Match  ·  Nexus Royals FC 3 – 0 Cowabunga (Preview)",
+            description=(
+                f"**Kickoff / Full-Time:** <t:{now_ts}:F>\n"
+                "**Goals:** Ez, HAZLAND, tortuganinja\n"
+                "**Assists:** Ez, DIABLO\n"
+                "**Man of the Match:** ★ **Ez** (`8.4`)"
+            ),
+            color=GOLD_COLOR,
+        )
+        embed.set_image(url="attachment://friendly_report_preview.png")
+        embed.set_footer(text="Nexus Royals FC · Friendly Match Stats Preview")
+        await ctx.send(embed=embed, file=file_obj)
+
+    @commands.command(name="ea_pull")
+    @commands.has_permissions(manage_messages=True)
+    async def prefix_ea_pull(self, ctx: commands.Context, count: int = 1):
+        count = max(1, min(5, count))
+        cfg = self._guild_cfg(ctx.guild)
+        mgmt_ch = self._resolve_management_channel(ctx.guild, cfg) or ctx.channel
+        club_id, note = await self.resolve_club_id(cfg)
+        if not club_id:
+            await ctx.send(f"Could not resolve EA Club ID for **{cfg['club_name']}** (`{note}`).")
+            return
+        plat = cfg.get("platform", DEFAULT_PLATFORM)
+        endpoint = f"clubs/matches?platform={plat}&clubIds={club_id}&matchType=friendlyMatch&maxResultCount=5"
+        matches, m_note = await self._ea_get_json(endpoint, cfg.get("proxy_base", ""))
+        if not isinstance(matches, list):
+            await ctx.send(f"EA API request failed (`{m_note}`).")
+            return
+        if not matches:
+            await ctx.send(f"Connected to EA (`Club ID {club_id}` · `{m_note}`), but 0 recent Friendly Matches are cached.")
+            return
+        selected = list(reversed(matches[:count]))
+        seen = cfg.setdefault("seen_match_ids", [])
+        for raw_m in selected:
+            report = await self.parse_friendly_match(raw_m, club_id, cfg)
+            await self.post_friendly_report(mgmt_ch, report)
+            mid = str(raw_m.get("matchId") or "")
+            if mid and mid not in seen:
+                seen.append(mid)
+            await asyncio.sleep(1.0)
+        cfg["seeded"] = True
+        cfg["seen_match_ids"] = seen[-60:]
+        self._save_data()
+        if mgmt_ch.id != ctx.channel.id:
+            await ctx.send(f"Posted **{len(selected)}** Friendly Match report(s) in {mgmt_ch.mention}.")
+
+    @commands.command(name="ea_status")
+    @commands.has_permissions(manage_messages=True)
+    async def prefix_ea_status(self, ctx: commands.Context):
+        cfg = self._guild_cfg(ctx.guild)
+        club_id, note = await self.resolve_club_id(cfg)
+        mgmt_ch = self._resolve_management_channel(ctx.guild, cfg)
+        await ctx.send(
+            f"**EA Tracker:** `{cfg.get('club_name')}` (`{cfg.get('platform')}`) · "
+            f"**Club ID:** `{club_id}` (`{note}`) · "
+            f"**Target:** {mgmt_ch.mention if mgmt_ch else 'Not Found'} · "
+            f"**Last Poll:** {self.last_poll_note}"
         )
 
 

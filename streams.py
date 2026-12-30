@@ -834,5 +834,176 @@ class StreamsCog(commands.Cog):
         await ctx.send("\n".join(lines))
 
 
+    def _resolve_live_channel(self, guild: discord.Guild) -> Optional[discord.TextChannel]:
+        gcfg = self._guild_cfg(guild.id)
+        cid = gcfg.get("channel_id")
+        if cid:
+            ch = guild.get_channel(int(cid))
+            if isinstance(ch, discord.TextChannel):
+                return ch
+        ch = guild.get_channel(1551677112208068659)  # 🔴│live-streams
+        if isinstance(ch, discord.TextChannel):
+            return ch
+        for c in guild.text_channels:
+            nm = c.name.lower()
+            if "live-streams" in nm or "media-and-streams" in nm:
+                return c
+        return None
+
+    def _discord_live_cooldown_ok(self, key: str, seconds: int) -> bool:
+        cache = getattr(self, "_discord_live_cache", None)
+        if cache is None:
+            cache = {}
+            self._discord_live_cache = cache
+        now = time.time()
+        last = float(cache.get(key, 0.0))
+        if now - last < seconds:
+            return False
+        cache[key] = now
+        return True
+
+    @commands.Cog.listener("on_presence_update")
+    async def on_discord_streaming_presence(self, before: discord.Member, after: discord.Member) -> None:
+        if after.bot or not after.guild:
+            return
+
+        def _get_streaming(acts):
+            for a in (acts or ()):
+                if isinstance(a, discord.Streaming) or getattr(a, "type", None) == discord.ActivityType.streaming:
+                    url = getattr(a, "url", None)
+                    if url:
+                        return a
+            return None
+
+        after_stream = _get_streaming(after.activities)
+        if not after_stream:
+            return
+
+        before_stream = _get_streaming(before.activities)
+        after_url = str(after_stream.url).strip()
+        if before_stream and str(getattr(before_stream, "url", "")).strip().lower() == after_url.lower():
+            return
+
+        if not self._discord_live_cooldown_ok(f"pres:{after.guild.id}:{after.id}:{after_url.lower()}", 1800):
+            return
+
+        ch = self._resolve_live_channel(after.guild)
+        if not ch:
+            return
+
+        low_url = after_url.lower()
+        if "youtube.com" in low_url or "youtu.be" in low_url:
+            plat = "youtube"
+        elif "kick.com" in low_url:
+            plat = "kick"
+        elif "tiktok.com" in low_url:
+            plat = "tiktok"
+        else:
+            plat = "twitch"
+
+        handle = after_url.rstrip("/").split("/")[-1].lstrip("@") or after.name
+        title = getattr(after_stream, "name", None) or f"{after.display_name} is Live!"
+        game = getattr(after_stream, "game", None) or "EA Sports FC 27"
+
+        info = {
+            "is_live": True,
+            "display_name": after.display_name,
+            "title": str(title),
+            "game": str(game),
+            "viewers": None,
+            "avatar_url": after.display_avatar.url,
+            "thumbnail_url": None,
+            "url": after_url,
+        }
+        try:
+            content, embed, file_obj, view = await self.build_stream_card(
+                after.guild, plat, handle, info, member_id=after.id
+            )
+            kwargs = {"content": content, "embed": embed, "view": view}
+            if file_obj:
+                kwargs["file"] = file_obj
+            await ch.send(**kwargs)
+        except Exception as e:
+            print(f"[Streams] Presence live alert failed for {after.display_name}: {e}", flush=True)
+
+    @commands.Cog.listener("on_voice_state_update")
+    async def on_voice_go_live(
+        self,
+        member: discord.Member,
+        before: discord.VoiceState,
+        after: discord.VoiceState,
+    ) -> None:
+        if member.bot or not member.guild:
+            return
+        if before.self_stream or not after.self_stream or after.channel is None:
+            return
+
+        # Skip private staff voice channels
+        excluded_ids = {1555258686166011904, 1542906148460564490}
+        vc_name_low = after.channel.name.lower()
+        if after.channel.id in excluded_ids or "admin" in vc_name_low or "management" in vc_name_low:
+            return
+
+        if not self._discord_live_cooldown_ok(f"vc:{member.guild.id}:{member.id}:{after.channel.id}", 900):
+            return
+
+        ch = self._resolve_live_channel(member.guild)
+        if not ch:
+            return
+
+        game_name = "EA Sports FC 27"
+        for a in (member.activities or ()):
+            if getattr(a, "type", None) == discord.ActivityType.playing and getattr(a, "name", None):
+                game_name = str(a.name)
+                break
+
+        avatar_bytes = None
+        try:
+            avatar_bytes = await member.display_avatar.read()
+        except Exception:
+            pass
+
+        try:
+            banner_png = await asyncio.to_thread(
+                render_broadcast_banner_sync,
+                member.display_name,
+                "Discord Live",
+                f"Screen Sharing in {after.channel.name}",
+                game_name,
+                avatar_bytes,
+            )
+            file_obj = discord.File(io.BytesIO(banner_png), filename="discord_live.png")
+            vc_url = f"https://discord.com/channels/{member.guild.id}/{after.channel.id}"
+
+            embed = discord.Embed(
+                title=f"Live in {after.channel.name}",
+                description=f"{member.mention} just started streaming in {after.channel.mention}!",
+                color=0xD4AF37,
+                url=vc_url,
+            )
+            embed.set_author(name=f"{member.display_name} is live on Discord!", icon_url=member.display_avatar.url)
+            embed.add_field(name="Game", value=game_name, inline=True)
+            embed.add_field(name="Voice Channel", value=after.channel.mention, inline=True)
+            embed.set_image(url="attachment://discord_live.png")
+            embed.set_footer(text="Nexus Royals FC · Discord Voice Live")
+
+            view = discord.ui.View()
+            view.add_item(
+                discord.ui.Button(
+                    label="Join Voice & Watch",
+                    style=discord.ButtonStyle.link,
+                    url=vc_url,
+                )
+            )
+            await ch.send(
+                content=f"🔴 {member.mention} is now **LIVE** in {after.channel.mention}!",
+                embed=embed,
+                file=file_obj,
+                view=view,
+            )
+        except Exception as e:
+            print(f"[Streams] Voice Go Live alert failed for {member.display_name}: {e}", flush=True)
+
+
 async def setup(bot: commands.Bot):
     await bot.add_cog(StreamsCog(bot))

@@ -11,6 +11,10 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import aiohttp
+try:
+    from curl_cffi import requests as cffi_requests
+except ImportError:
+    cffi_requests = None
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
@@ -273,7 +277,7 @@ class ProClubsCog(commands.Cog):
             str(guild.id),
             {
                 "club_name": DEFAULT_CLUB_NAME,
-                "club_id": None,
+                "club_id": "59014",
                 "platform": DEFAULT_PLATFORM,
                 "channel_id": None,
                 "proxy_base": "",
@@ -303,51 +307,37 @@ class ProClubsCog(commands.Cog):
         if not base:
             base = "https://proclubs.ea.com/api/fc"
         url = f"{base}/{path_and_query.lstrip('/')}"
+        status_note = "unknown"
 
-        # 1. Try aiohttp with browser headers
+        # 1. Primary: curl_cffi Chrome TLS impersonation (bypasses Akamai on Oracle Cloud)
+        if cffi_requests is not None:
+            def _fetch_cffi():
+                headers = {
+                    "Accept": "application/json, text/plain, */*",
+                    "Accept-Language": "en-US,en;q=0.9",
+                    "Referer": "https://www.ea.com/",
+                    "Origin": "https://www.ea.com",
+                }
+                return cffi_requests.get(url, headers=headers, impersonate="chrome", timeout=15)
+
+            try:
+                resp = await asyncio.to_thread(_fetch_cffi)
+                if resp.status_code == 200:
+                    return resp.json(), "OK (curl_cffi)"
+                status_note = f"curl_cffi HTTP {resp.status_code}"
+            except Exception as e:
+                status_note = f"curl_cffi {type(e).__name__}"
+
+        # 2. Fallback: aiohttp
         if self.session:
             try:
                 async with self.session.get(url, headers=EA_HEADERS) as resp:
                     if resp.status == 200:
                         data = await resp.json(content_type=None)
                         return data, "OK (aiohttp)"
-                    status_note = f"HTTP {resp.status}"
+                    status_note = f"{status_note} / aiohttp HTTP {resp.status}"
             except Exception as e:
-                status_note = f"aiohttp {type(e).__name__}"
-        else:
-            status_note = "no session"
-
-        # 2. Fallback to system curl (HTTP/2 TLS stack bypasses many Akamai Python blocks)
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                "curl",
-                "-sL",
-                "--http2",
-                "--max-time",
-                "14",
-                "-H",
-                f"User-Agent: {EA_HEADERS['User-Agent']}",
-                "-H",
-                "Accept: application/json, text/plain, */*",
-                "-H",
-                "Accept-Language: en-US,en;q=0.9",
-                "-H",
-                "Referer: https://www.ea.com/",
-                "-H",
-                "Origin: https://www.ea.com",
-                url,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            out, _ = await proc.communicate()
-            if proc.returncode == 0 and out:
-                txt = out.decode("utf-8", errors="ignore").strip()
-                if txt.startswith("{") or txt.startswith("["):
-                    return json.loads(txt), "OK (curl-h2)"
-                if "Access Denied" in txt:
-                    return None, "Akamai 403 Access Denied on Oracle IP (set proxy_url in /ea setup if persistent)"
-        except Exception as e:
-            status_note = f"{status_note} / curl {e}"
+                status_note = f"{status_note} / aiohttp {type(e).__name__}"
 
         return None, status_note
 

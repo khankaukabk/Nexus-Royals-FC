@@ -1630,11 +1630,7 @@ async def enforce_media_channels_only(message):
             ".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v",
             ".gif", ".png", ".jpg", ".jpeg", ".webp", ".heic"
         )
-        has_file = any(
-            (a.content_type and (a.content_type.startswith("video/") or a.content_type.startswith("image/")))
-            or a.filename.lower().endswith(media_exts)
-            for a in message.attachments
-        )
+        has_file = len(message.attachments) > 0
         lower_text = raw_text.lower()
         has_clip_link = "http://" in lower_text or "https://" in lower_text
         has_forwarded = bool(getattr(message, "message_snapshots", None))
@@ -1656,66 +1652,51 @@ async def enforce_media_channels_only(message):
 
 
 async def _apply_upload_permissions(channel, guild, role=None):
-    if role:
-        overwrites = {
-            guild.default_role: discord.PermissionOverwrite(
-                view_channel=False,
-                create_public_threads=False,
-                create_private_threads=False,
-                send_messages_in_threads=False
-            ),
-            role: discord.PermissionOverwrite(
-                view_channel=True,
-                send_messages=True,
-                attach_files=True,
-                embed_links=True,
-                read_message_history=True,
-                create_public_threads=False,
-                create_private_threads=False,
-                send_messages_in_threads=False
-            ),
-            guild.me: discord.PermissionOverwrite(
-                view_channel=True,
-                send_messages=True,
-                attach_files=True,
-                embed_links=True,
-                manage_messages=True,
-                manage_channels=True
-            )
-        }
-        await channel.edit(overwrites=overwrites)
-    else:
-        if channel.category and len(channel.overwrites) == 0:
-            await channel.edit(sync_permissions=True)
+    comp_role = role or next((r for r in guild.roles if "comp" in r.name.lower()), None)
 
-        eo = channel.overwrites_for(guild.default_role)
-        if eo.send_messages is not False:
-            eo.attach_files = True
-            eo.embed_links = True
-        eo.create_public_threads = False
-        eo.create_private_threads = False
-        eo.send_messages_in_threads = False
-        await channel.set_permissions(guild.default_role, overwrite=eo)
+    # Hide from @everyone
+    await channel.set_permissions(
+        guild.default_role,
+        view_channel=False,
+        send_messages=False,
+        create_public_threads=False,
+        create_private_threads=False,
+        send_messages_in_threads=False,
+    )
 
-        for target, ow in list(channel.overwrites.items()):
-            if isinstance(target, discord.Role) and target != guild.default_role:
-                if ow.view_channel is not False and ow.send_messages is not False:
-                    ow.send_messages = True
-                    ow.attach_files = True
-                    ow.embed_links = True
-                    ow.create_public_threads = False
-                    ow.create_private_threads = False
-                    ow.send_messages_in_threads = False
-                    await channel.set_permissions(target, overwrite=ow)
+    # Explicitly hide these 3 media channels from Trial & Division Players
+    for restricted_name in ("Trial", "Division Players"):
+        r_obj = discord.utils.get(guild.roles, name=restricted_name)
+        if r_obj:
+            await channel.set_permissions(r_obj, view_channel=False, send_messages=False)
 
-        bo = channel.overwrites_for(guild.me)
-        bo.view_channel = True
-        bo.send_messages = True
-        bo.attach_files = True
-        bo.embed_links = True
-        bo.manage_messages = True
-        bo.manage_channels = True
-        await channel.set_permissions(guild.me, overwrite=bo)
+    # Allow Comp Players to view, react, attach files, and type captions freely (no threads)
+    if comp_role:
+        await channel.set_permissions(
+            comp_role,
+            view_channel=True,
+            send_messages=True,
+            attach_files=True,
+            embed_links=True,
+            add_reactions=True,
+            read_message_history=True,
+            create_public_threads=False,
+            create_private_threads=False,
+            send_messages_in_threads=False,
+        )
+
+    # Keep bot permissions intact
+    await channel.set_permissions(
+        guild.me,
+        view_channel=True,
+        send_messages=True,
+        attach_files=True,
+        embed_links=True,
+        add_reactions=True,
+        read_message_history=True,
+        manage_messages=True,
+        manage_channels=True,
+    )
 
 
 @bot.command()
@@ -1855,11 +1836,7 @@ def _is_image_msg(msg):
 def _is_clip_msg(msg):
     exts = (".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v", ".gif", ".png", ".jpg", ".jpeg", ".webp", ".heic")
     raw = (msg.content or "").strip().lower()
-    has_file = any(
-        (a.content_type and (a.content_type.startswith("video/") or a.content_type.startswith("image/")))
-        or a.filename.lower().endswith(exts)
-        for a in msg.attachments
-    )
+    has_file = len(msg.attachments) > 0
     has_link = "http://" in raw or "https://" in raw
     has_fwd = bool(getattr(msg, "message_snapshots", None))
     has_user_embed = any(e.type == "rich" or e.type == "video" or e.type == "link" for e in msg.embeds) if msg.author != msg.guild.me else False

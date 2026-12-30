@@ -672,7 +672,6 @@ class SubPositionPickerView(discord.ui.View):
             )
             return
 
-        await interaction.response.defer()
         chosen = list(interaction.data.get("values", []))
 
         if "ANY" in chosen and len(chosen) > 1:
@@ -695,11 +694,11 @@ class SubPositionPickerView(discord.ui.View):
         data.setdefault("sub_positions", {})[str(self.user_id)] = final_positions
 
         self.cog.save_data()
-        await self.cog.refresh_all_channel_messages(self.lineup_id)
-        await interaction.edit_original_response(
+        await interaction.response.edit_message(
             content=f"Saved! Listed under **Ready to Sub** for **{display_str}**.",
             view=None,
         )
+        self.cog.schedule_channel_refresh(self.lineup_id)
 
     async def _on_remove_sub(self, interaction: discord.Interaction):
         data = self.cog.lineups.get(self.lineup_id)
@@ -710,17 +709,16 @@ class SubPositionPickerView(discord.ui.View):
             )
             return
 
-        await interaction.response.defer()
         if self.user_id in data.get("sub_in", []):
             data["sub_in"].remove(self.user_id)
         data.get("sub_positions", {}).pop(str(self.user_id), None)
 
         self.cog.save_data()
-        await self.cog.refresh_all_channel_messages(self.lineup_id)
-        await interaction.edit_original_response(
+        await interaction.response.edit_message(
             content="Removed from **Ready to Sub**.",
             view=None,
         )
+        self.cog.schedule_channel_refresh(self.lineup_id)
 
 
 class LineupPublicView(discord.ui.View):
@@ -1183,6 +1181,8 @@ class LineupsCog(commands.Cog):
         self.lineups: Dict[str, dict] = {}
         self.staff_config: Dict[str, dict] = {}
         self._avatar_cache: Dict[str, bytes] = {}
+        self._refresh_tasks: Dict[str, asyncio.Task] = {}
+        self._refresh_dirty: Set[str] = set()
         self.load_data()
         self.load_staff_config()
 
@@ -1826,6 +1826,27 @@ class LineupsCog(commands.Cog):
             data["messages"] = valid_msgs
             self.save_data()
 
+    def schedule_channel_refresh(self, lineup_id: str) -> None:
+        existing = self._refresh_tasks.get(lineup_id)
+        if existing and not existing.done():
+            self._refresh_dirty.add(lineup_id)
+            return
+
+        async def _runner():
+            try:
+                while True:
+                    self._refresh_dirty.discard(lineup_id)
+                    try:
+                        await self.refresh_all_channel_messages(lineup_id)
+                    except Exception:
+                        pass
+                    if lineup_id not in self._refresh_dirty:
+                        break
+            finally:
+                self._refresh_tasks.pop(lineup_id, None)
+
+        self._refresh_tasks[lineup_id] = asyncio.create_task(_runner())
+
     def build_dm_payload(
         self,
         data: dict,
@@ -1964,26 +1985,26 @@ class LineupsCog(commands.Cog):
                     ephemeral=True,
                 )
                 return
-            await interaction.response.defer(ephemeral=True)
             prev_status = data["slots"][starter_pos].get("status", "pending")
             new_status = "checked_in" if action == "check_in" else "sub_out"
             data["slots"][starter_pos]["status"] = new_status
             data["slots"][starter_pos]["name"] = interaction.user.display_name
             self.save_data()
-            await self.refresh_all_channel_messages(lineup_id)
 
             if action == "check_in":
-                await interaction.followup.send(
+                await interaction.response.send_message(
                     f"Checked in successfully at **{starter_pos}**! You're locked in for **{data['title']}**.",
                     ephemeral=True,
                 )
             else:
-                await interaction.followup.send(
+                await interaction.response.send_message(
                     f"Sub Out requested for **{starter_pos}**. Management has been notified.",
                     ephemeral=True,
                 )
                 if prev_status != "sub_out":
-                    await self.notify_staff_sub_out(lineup_id, uid, starter_pos)
+                    asyncio.create_task(self.notify_staff_sub_out(lineup_id, uid, starter_pos))
+
+            self.schedule_channel_refresh(lineup_id)
 
         elif action == "sub_in":
             if starter_pos:
@@ -2123,7 +2144,7 @@ class LineupsCog(commands.Cog):
         data["slots"][starter_pos]["status"] = new_status
         self.save_data()
 
-        await self.refresh_all_channel_messages(lineup_id)
+        self.schedule_channel_refresh(lineup_id)
 
         png_bytes = await self.render_lineup_png(lineup_id)
         top_content, bottom_embed = self.build_dm_payload(data, starter_pos, "updated", new_status)
@@ -2147,7 +2168,7 @@ class LineupsCog(commands.Cog):
                 ephemeral=True,
             )
             if prev_status != "sub_out":
-                await self.notify_staff_sub_out(lineup_id, uid, starter_pos)
+                asyncio.create_task(self.notify_staff_sub_out(lineup_id, uid, starter_pos))
 
     @tasks.loop(seconds=30)
     async def reminder_loop(self) -> None:

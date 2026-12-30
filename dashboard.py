@@ -402,6 +402,40 @@ class DashboardCog(commands.Cog):
         )
 
 
+    @club_group.command(name="access", description="Set role access for any channel (Allow, Read-Only, or Deny)")
+    @app_commands.describe(
+        channel="Channel to update",
+        role="Role to update",
+        mode="Access level to apply",
+    )
+    @app_commands.choices(
+        mode=[
+            app_commands.Choice(name="Allow (View + Chat)", value="allow"),
+            app_commands.Choice(name="Read-Only (View Only)", value="readonly"),
+            app_commands.Choice(name="Deny (Hide Channel)", value="deny"),
+        ]
+    )
+    async def club_access(
+        self,
+        interaction: discord.Interaction,
+        channel: discord.abc.GuildChannel,
+        role: discord.Role,
+        mode: app_commands.Choice[str],
+    ):
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Administrator permission is required to change channel access.", ephemeral=True)
+            return
+        if mode.value == "allow":
+            await channel.set_permissions(role, view_channel=True, send_messages=True)
+            await interaction.response.send_message(f"**{role.name}** can now **view & chat** in {channel.mention}.", ephemeral=True)
+        elif mode.value == "readonly":
+            await channel.set_permissions(role, view_channel=True, send_messages=False)
+            await interaction.response.send_message(f"**{role.name}** is now **read-only** in {channel.mention}.", ephemeral=True)
+        else:
+            await channel.set_permissions(role, view_channel=False, send_messages=False)
+            await interaction.response.send_message(f"**{role.name}** can **no longer see** {channel.mention}.", ephemeral=True)
+
+
 async def setup(bot: commands.Bot):
     await bot.add_cog(DashboardCog(bot))
     for guild in bot.guilds:

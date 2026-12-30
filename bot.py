@@ -29,7 +29,10 @@ async def on_ready():
     if not getattr(bot, "_dashboard_loaded", False):
         bot._dashboard_loaded = True
         await bot.load_extension("dashboard")
-    print(f"Logged in as {bot.user} — FC 27 Club Bot is online!")
+    await bot.change_presence(
+        activity=discord.Activity(type=discord.ActivityType.watching, name="Nexus Royals FC")
+    )
+    print(f"Logged in as {bot.user} — Nexus Royals FC Bot is online!")
 
 # 1. BUILD THE FULL SERVER LAYOUT
 @bot.command()
@@ -78,7 +81,7 @@ async def post_rules(ctx):
         return await ctx.send("❌ Could not find `#rules`. Run `!setup_club` first.")
 
     embed = discord.Embed(
-        title="📜 FC 27 Club Rules",
+        title="Nexus Royals FC · Club Rules",
         description=(
             "1. **Be on time:** Join voice 10 minutes before kickoff.\n"
             "2. **Confirm availability:** React to the weekly schedule so we can set lineups.\n"
@@ -86,7 +89,7 @@ async def post_rules(ctx):
             "4. **Follow tactics:** Stick to your assigned position and manager instructions.\n"
             "5. **Notify absences:** Let a Manager or Captain know early if you can't make a match."
         ),
-        color=discord.Color.blue()
+        color=0xD4AF37
     )
     await channel.send(embed=embed)
     await ctx.send("✅ Rules posted in #rules!")
@@ -100,9 +103,9 @@ async def announce(ctx, *, message: str):
         return await ctx.send("❌ Could not find `#announcements`. Run `!setup_club` first.")
 
     embed = discord.Embed(
-        title="📢 Club Announcement",
+        title="Club Announcement",
         description=message,
-        color=discord.Color.gold()
+        color=0xD4AF37
     )
     await channel.send(content="@everyone", embed=embed)
     await ctx.send("✅ Announcement posted in #announcements!")
@@ -116,9 +119,9 @@ async def schedule(ctx, *, details: str):
         return await ctx.send("❌ Could not find `#weekly-schedule`. Run `!setup_club` first.")
 
     embed = discord.Embed(
-        title="📅 Weekly Match Schedule",
+        title="Weekly Match Schedule",
         description=details,
-        color=discord.Color.green()
+        color=0xD4AF37
     )
     msg = await channel.send(content="@everyone", embed=embed)
     await msg.add_reaction("✅")
@@ -135,7 +138,7 @@ async def embed(ctx, *, content: str):
     description = parts[1] if len(parts) > 1 else ""
     image_url = parts[2] if len(parts) > 2 else None
 
-    em = discord.Embed(title=title, description=description, color=discord.Color.blue())
+    em = discord.Embed(title=title, description=description, color=0xD4AF37)
     if image_url:
         em.set_image(url=image_url)
 
@@ -1553,26 +1556,26 @@ async def post_lineup(ctx):
             "name": "NEXUS ROYALS FC • COMPETITIVE OPS"
         },
         "title": "3-5-2 REGULAR MATCHDAY SCHEDULE",
-        "description": "`2ST • 1CAM • 2DM • 2WM • 3CB • 1GK`\n*Ongoing matchday rotation — 11 starters daily, zero overlap.*\n\n### 📅 DAILY LINEUPS\n\n**MON** — `NACL CAS & DPL`\n> **ST:** Nappy, Tortuga • **CAM:** Kay\n> **DM:** Zerox, Unleash\n> **WM:** Psephyr, Diablo\n> **CB:** Blackman, Codes, Max • **GK:** Chaser\n\n**TUE** — `NACL Pro & PCA Pro`\n> **ST:** Alfie, Nappy • **CAM:** Kay\n> **DM:** Zerox, Unleash\n> **WM:** Psephyr, Diablo\n> **CB:** Codes, Max, Solly • **GK:** Chaser\n\n**WED** — `NACL CAS & DPL`\n> **ST:** Nappy, Psephyr • **CAM:** Rosa\n> **DM:** Zerox, Alex\n> **WM:** Kay, Diablo\n> **CB:** Blackman, Codes, Max • **GK:** Matthew\n\n**THU** — `NACL Pro & PCA Pro`\n> **ST:** Alfie, Nappy • **CAM:** Kay\n> **DM:** Zerox, Unleash\n> **WM:** Psephyr, Diablo\n> **CB:** Codes, Max, Solly • **GK:** Chaser\n\n**FRI** — `NACL CAS & DPL`\n> **ST:** Alfie, Nappy • **CAM:** Kay\n> **DM:** Zerox, Alex\n> **WM:** Psephyr, Diablo\n> **CB:** Sosa, Codes, Solly • **GK:** Matthew\n\n**SAT** — `PCA`\n> **ST:** Alfie, Nappy • **CAM:** Kay\n> **DM:** Zerox, Rosa\n> **WM:** Psephyr, Diablo\n> **CB:** Sosa, Codes, Oaks • **GK:** Matthew\n\n**SUN** — `NAPC`\n> **ST:** Nappy, Tortuga • **CAM:** Kay\n> **DM:** Rosa, Alex\n> **WM:** Psephyr, Diablo\n> **CB:** Sosa, Oaks, Solly • **GK:** Matthew\n\u200b",
-        "color": 16776960,
+        "description": "`2ST • 1CAM • 2DM • 2WM • 3CB • 1GK`\n*Ongoing matchday rotation — 11 starters daily, zero overlap.*\n\n### DAILY LINEUPS\n\n**MON** — `NACL CAS & DPL`\n> **ST:** Nappy, Tortuga • **CAM:** Kay\n> **DM:** Zerox, Unleash\n> **WM:** Psephyr, Diablo\n> **CB:** Blackman, Codes, Max • **GK:** Chaser\n\n**TUE** — `NACL Pro & PCA Pro`\n> **ST:** Alfie, Nappy • **CAM:** Kay\n> **DM:** Zerox, Unleash\n> **WM:** Psephyr, Diablo\n> **CB:** Codes, Max, Solly • **GK:** Chaser\n\n**WED** — `NACL CAS & DPL`\n> **ST:** Nappy, Psephyr • **CAM:** Rosa\n> **DM:** Zerox, Alex\n> **WM:** Kay, Diablo\n> **CB:** Blackman, Codes, Max • **GK:** Matthew\n\n**THU** — `NACL Pro & PCA Pro`\n> **ST:** Alfie, Nappy • **CAM:** Kay\n> **DM:** Zerox, Unleash\n> **WM:** Psephyr, Diablo\n> **CB:** Codes, Max, Solly • **GK:** Chaser\n\n**FRI** — `NACL CAS & DPL`\n> **ST:** Alfie, Nappy • **CAM:** Kay\n> **DM:** Zerox, Alex\n> **WM:** Psephyr, Diablo\n> **CB:** Sosa, Codes, Solly • **GK:** Matthew\n\n**SAT** — `PCA`\n> **ST:** Alfie, Nappy • **CAM:** Kay\n> **DM:** Zerox, Rosa\n> **WM:** Psephyr, Diablo\n> **CB:** Sosa, Codes, Oaks • **GK:** Matthew\n\n**SUN** — `NAPC`\n> **ST:** Nappy, Tortuga • **CAM:** Kay\n> **DM:** Rosa, Alex\n> **WM:** Psephyr, Diablo\n> **CB:** Sosa, Oaks, Solly • **GK:** Matthew\n\u200b",
+        "color": 0xD4AF37,
         "fields": [
             {
-                "name": "⚔️ FORWARDS & WIDE MIDFIELD",
+                "name": "FORWARDS & WIDE MIDFIELD",
                 "value": "**Strikers (ST)**\n• [**Nappy**](https://discord.com/users/696800681088254013) — 7 days *(Mon–Sun)*\n• [**Alfie**](https://discord.com/users/747934348510232649) — 4 days *(Tue, Thu–Sat)*\n• [**Tortuga**](https://discord.com/users/1489481650013470810) — 2 days *(Mon, Sun)*\n• [**Psephyr**](https://discord.com/users/1097322032812789811) — 1 day *(Wed)* + 6 days LM\n\n**Wide Midfielders (WM)**\n• [**Diablo**](https://discord.com/users/1015826330786484305) — 7 days *(Mon–Sun)*\n• [**Psephyr**](https://discord.com/users/1097322032812789811) — 6 days *(Mon, Tue, Thu–Sun)* + Wed ST\n• [**Kay**](https://discord.com/users/1367987144320090296) — 1 day *(Wed LM)* + 6 days CAM\n\u200b",
                 "inline": False
             },
             {
-                "name": "🎯 CENTRAL MIDFIELD",
+                "name": "CENTRAL MIDFIELD",
                 "value": "**Attacking Mid (CAM)**\n• [**Kay**](https://discord.com/users/1367987144320090296) — 6 days *(Mon, Tue, Thu–Sun)* + Wed LM\n• [**Rosa**](https://discord.com/users/744998424591466516) — 1 day *(Wed)* + 2 days DM\n\n**Defensive Mid (DM)**\n• [**Zerox**](https://discord.com/users/1172077942831063131) — 6 days *(Mon–Sat)*\n• [**Unleash**](https://discord.com/users/519719726872526857) — 3 days *(Mon, Tue, Thu)*\n• [**Alex**](https://discord.com/users/704051942028083250) — 3 days *(Wed, Fri, Sun)*\n• [**Rosa**](https://discord.com/users/744998424591466516) — 2 days *(Sat, Sun)* + Wed CAM\n\u200b",
                 "inline": False
             },
             {
-                "name": "🛡️ DEFENSE & GOALKEEPERS",
+                "name": "DEFENSE & GOALKEEPERS",
                 "value": "**Center Backs (CB)**\n• [**Codes**](https://discord.com/users/1189739347583447137) — 6 days *(Mon–Sat)*\n• [**Max**](https://discord.com/users/1392297802263957524) — 4 days *(Mon–Thu)*\n• [**Solly**](https://discord.com/users/1520966061254639617) — 4 days *(Tue, Thu, Fri, Sun)*\n• [**Sosa**](https://discord.com/users/726292075435261964) — 3 days *(Fri–Sun)*\n• [**Blackman**](https://discord.com/users/759187903246499911) — 2 days *(Mon, Wed)*\n• [**Oaks**](https://discord.com/users/1294079440455860272) — 2 days *(Sat, Sun)*\n\n**Goalkeepers (GK)**\n• [**Matthew**](https://discord.com/users/1508978430962827324) — 4 days *(Wed, Fri–Sun)*\n• [**Chaser**](https://discord.com/users/916565438228484136) — 3 days *(Mon, Tue, Thu)*\n\u200b",
                 "inline": False
             },
             {
-                "name": "📋 ATTENDANCE & RSVP POLICY",
+                "name": "ATTENDANCE & RSVP POLICY",
                 "value": "• **Regular Schedule:** This is our standard ongoing schedule across all competitions, not a one-week lineup. Players are expected to show up consistently on their assigned days.\n\n• **Mandatory Weekly RSVP & Coverage:** All players must complete the weekly RSVP in <#1542646321817587852> with their availability and notify management in advance if unable to make a scheduled matchday, so another starter can step in to cover.\n\n• **Club Standards & Reliability:** To respect your teammates' time and keep matchdays running smoothly, please take a moment to review <#1393200807536627803> regarding missed scheduled days or last-minute pullouts.\n\n• **Schedule Inquiries:** Built around player-shared availability to keep rotations fair and coverage reliable. Contact [**Zerox**](https://discord.com/users/1172077942831063131) or [**Psephyr**](https://discord.com/users/1097322032812789811) for changes or questions.",
                 "inline": False
             }

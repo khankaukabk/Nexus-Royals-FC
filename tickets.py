@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import discord
+from discord import app_commands
 from discord.ext import commands, tasks
 
 DATA_PATH = Path(__file__).parent / "tickets_data.json"
@@ -751,6 +752,11 @@ class TicketClosedStaffView(discord.ui.View):
 
 
 class TicketSystem(commands.Cog):
+    ticket_group = app_commands.Group(
+        name="ticket",
+        description="Manage active Nexus Royals FC support and tryout tickets",
+    )
+
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
@@ -978,6 +984,95 @@ class TicketSystem(commands.Cog):
             await ctx.send("Only the ticket creator or club staff can close this ticket.")
             return
         await execute_close_ticket(ctx.channel, ctx.author, reason)
+
+
+    @ticket_group.command(name="add", description="Add a member to the current ticket")
+    @app_commands.describe(member="Player or staff member to add")
+    async def slash_ticket_add(self, interaction: discord.Interaction, member: discord.Member):
+        meta = get_ticket_meta(interaction.channel_id)
+        if not meta:
+            await interaction.response.send_message("Run this command inside an active ticket channel.", ephemeral=True)
+            return
+        if not is_staff_member(interaction.user, get_guild_cfg(interaction.guild_id)):
+            await interaction.response.send_message("Only club staff can add members to a ticket.", ephemeral=True)
+            return
+        await interaction.channel.set_permissions(
+            member,
+            view_channel=True,
+            send_messages=True,
+            read_message_history=True,
+            attach_files=True,
+            embed_links=True,
+        )
+        if member.id not in meta.get("added_users", []):
+            meta.setdefault("added_users", []).append(member.id)
+            set_ticket_meta(interaction.channel_id, meta)
+        await interaction.response.send_message(f"Added {member.mention} to this ticket.")
+
+    @ticket_group.command(name="remove", description="Remove an added member from the current ticket")
+    @app_commands.describe(member="Member to remove from this ticket")
+    async def slash_ticket_remove(self, interaction: discord.Interaction, member: discord.Member):
+        meta = get_ticket_meta(interaction.channel_id)
+        if not meta:
+            await interaction.response.send_message("Run this command inside an active ticket channel.", ephemeral=True)
+            return
+        if not is_staff_member(interaction.user, get_guild_cfg(interaction.guild_id)):
+            await interaction.response.send_message("Only club staff can remove members from a ticket.", ephemeral=True)
+            return
+        if member.id == meta.get("owner_id"):
+            await interaction.response.send_message("Use Close to lock the ticket creator out.", ephemeral=True)
+            return
+        await interaction.channel.set_permissions(member, overwrite=None)
+        if member.id in meta.get("added_users", []):
+            meta["added_users"].remove(member.id)
+            set_ticket_meta(interaction.channel_id, meta)
+        await interaction.response.send_message(f"Removed {member.mention} from this ticket.")
+
+    @ticket_group.command(name="pause", description="Pause or resume inactivity reminders and auto-close for this ticket")
+    async def slash_ticket_pause(self, interaction: discord.Interaction):
+        meta = get_ticket_meta(interaction.channel_id)
+        if not meta or meta.get("status") != "open":
+            await interaction.response.send_message("Run this command inside an open ticket channel.", ephemeral=True)
+            return
+        if not is_staff_member(interaction.user, get_guild_cfg(interaction.guild_id)):
+            await interaction.response.send_message("Only club staff can pause or resume auto-close.", ephemeral=True)
+            return
+        paused = not bool(meta.get("auto_close_paused", False))
+        meta["auto_close_paused"] = paused
+        if not paused:
+            meta["last_owner_activity"] = datetime.now(timezone.utc).isoformat()
+            meta["last_ping_at"] = None
+        set_ticket_meta(interaction.channel_id, meta)
+        msg = "Auto-close and inactivity reminders are now paused." if paused else "Auto-close and inactivity reminders have been resumed."
+        await interaction.response.send_message(msg, ephemeral=True)
+
+    @ticket_group.command(name="rename", description="Rename the current ticket channel")
+    @app_commands.describe(new_name="New channel name (e.g. player-350)")
+    async def slash_ticket_rename(self, interaction: discord.Interaction, new_name: str):
+        meta = get_ticket_meta(interaction.channel_id)
+        if not meta:
+            await interaction.response.send_message("Run this command inside a ticket channel.", ephemeral=True)
+            return
+        if not is_staff_member(interaction.user, get_guild_cfg(interaction.guild_id)):
+            await interaction.response.send_message("Only club staff can rename tickets.", ephemeral=True)
+            return
+        clean = "-".join(new_name.lower().split())[:90]
+        await interaction.channel.edit(name=clean)
+        await interaction.response.send_message(f"Renamed ticket to `#{clean}`.", ephemeral=True)
+
+    @ticket_group.command(name="close", description="Close the current ticket")
+    @app_commands.describe(reason="Optional reason for closing")
+    async def slash_ticket_close(self, interaction: discord.Interaction, reason: str | None = None):
+        meta = get_ticket_meta(interaction.channel_id)
+        if not meta or meta.get("status") == "closed":
+            await interaction.response.send_message("This is not an open ticket.", ephemeral=True)
+            return
+        cfg = get_guild_cfg(interaction.guild_id)
+        if interaction.user.id != meta.get("owner_id") and not is_staff_member(interaction.user, cfg):
+            await interaction.response.send_message("Only the ticket creator or club staff can close this ticket.", ephemeral=True)
+            return
+        await interaction.response.send_message("Closing ticket...", ephemeral=True)
+        await execute_close_ticket(interaction.channel, interaction.user, reason)
 
 
 async def setup(bot: commands.Bot):

@@ -95,13 +95,22 @@ def _classify_pos(raw_pos: str) -> str:
     return "Midfielders"
 
 
+def _fit_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_w: float) -> str:
+    txt = str(text or "").strip()
+    if draw.textlength(txt, font=font) <= max_w:
+        return txt
+    while len(txt) > 2 and draw.textlength(txt + "…", font=font) > max_w:
+        txt = txt[:-1]
+    return txt + "…"
+
+
 def render_friendly_report_sync(report: dict, header_label: str = "FRIENDLY MATCH") -> bytes:
-    """Render dark-mode + Royal Gold match player stats table."""
+    """Render mobile-first 760px dark-mode + Royal Gold match stats sheet (crisp without zooming)."""
     groups_order = [
         ("Goalkeepers", ["RAT", "G", "A", "SAV", "CS"]),
-        ("Defenders", ["RAT", "G", "A", "T", "TKL%", "P", "PSR%"]),
-        ("Midfielders", ["RAT", "G", "A", "P", "PSR%", "T", "S"]),
-        ("Forwards", ["RAT", "G", "A", "S", "P", "PSR%", "T"]),
+        ("Defenders", ["RAT", "G", "A", "T", "TKL%", "PSR%"]),
+        ("Midfielders", ["RAT", "G", "A", "P", "PSR%", "T"]),
+        ("Forwards", ["RAT", "G", "A", "S", "PSR%", "T"]),
     ]
 
     grouped: List[Tuple[str, List[str], List[dict]]] = []
@@ -113,105 +122,104 @@ def render_friendly_report_sync(report: dict, header_label: str = "FRIENDLY MATC
             grouped.append((gname, cols, plist))
             total_rows += len(plist)
 
-    w = 1120
-    header_h = 230
+    w = 760
+    header_h = 224
     section_hdr_h = 92
     row_h = 56
-    footer_h = 58
+    footer_h = 54
     h = header_h + len(grouped) * section_hdr_h + max(total_rows, 1) * row_h + footer_h
 
     img = Image.new("RGB", (w, h), (11, 14, 20))
     draw = ImageDraw.Draw(img)
 
     f_comp = _load_report_font(True, 20)
-    f_date = _load_report_font(False, 19)
-    f_team = _load_report_font(True, 32)
-    f_score = _load_report_font(True, 52)
-    f_sub = _load_report_font(True, 18)
+    f_date = _load_report_font(False, 18)
+    f_team = _load_report_font(True, 25)
+    f_score = _load_report_font(True, 48)
+    f_sub = _load_report_font(True, 17)
     f_sec = _load_report_font(True, 28)
     f_col = _load_report_font(True, 20)
-    f_row = _load_report_font(True, 22)
-    f_val = _load_report_font(False, 22)
+    f_row = _load_report_font(True, 23)
+    f_val = _load_report_font(False, 23)
 
-    draw.rounded_rectangle((24, 20, w - 24, header_h - 14), radius=18, fill=(18, 23, 33), outline=(42, 50, 66), width=2)
-    draw.rectangle((24, 20, w - 24, 25), fill=(212, 175, 55))
+    # Top Scoreboard Card
+    draw.rounded_rectangle((16, 16, w - 16, header_h - 12), radius=16, fill=(18, 23, 33), outline=(42, 50, 66), width=2)
+    draw.rectangle((16, 16, w - 16, 21), fill=(212, 175, 55))
 
     comp_txt = (header_label or "FRIENDLY MATCH").upper()
     cw = draw.textlength(comp_txt, font=f_comp)
-    draw.text(((w - cw) / 2, 38), comp_txt, font=f_comp, fill=(212, 175, 55))
+    draw.text(((w - cw) / 2, 32), comp_txt, font=f_comp, fill=(212, 175, 55))
 
     dt_txt = report["date_label"]
     dw = draw.textlength(dt_txt, font=f_date)
-    draw.text(((w - dw) / 2, 65), dt_txt, font=f_date, fill=(148, 163, 184))
+    draw.text(((w - dw) / 2, 58), dt_txt, font=f_date, fill=(148, 163, 184))
 
-    score_txt = f"{report['our_goals']}  -  {report['opp_goals']}"
+    score_txt = f"{report['our_goals']} - {report['opp_goals']}"
     sw = draw.textlength(score_txt, font=f_score)
-    draw.text(((w - sw) / 2, 96), score_txt, font=f_score, fill=(248, 250, 252))
+    draw.text(((w - sw) / 2, 86), score_txt, font=f_score, fill=(248, 250, 252))
 
     ft_label = f"FT  ·  {report['result_label']}"
     fw = draw.textlength(ft_label, font=f_sub)
     res_color = (74, 222, 128) if report["our_goals"] > report["opp_goals"] else (
         (212, 175, 55) if report["our_goals"] == report["opp_goals"] else (248, 113, 113)
     )
-    draw.text(((w - fw) / 2, 156), ft_label, font=f_sub, fill=res_color)
+    draw.text(((w - fw) / 2, 145), ft_label, font=f_sub, fill=res_color)
 
-    our_name = report["our_name"][:24]
-    opp_name = report["opp_name"][:24]
+    # Team names safely fitted left & right of scoreline
+    side_max_w = (w / 2) - (sw / 2) - 44
+    our_name = _fit_text(draw, report["our_name"], f_team, side_max_w)
+    opp_name = _fit_text(draw, report["opp_name"], f_team, side_max_w)
     ow = draw.textlength(our_name, font=f_team)
-    draw.text(((w / 2) - (sw / 2) - 44 - ow, 110), our_name, font=f_team, fill=(212, 175, 55))
-    draw.text(((w / 2) + (sw / 2) + 44, 110), opp_name, font=f_team, fill=(226, 232, 240))
+    draw.text(((w / 2) - (sw / 2) - 24 - ow, 102), our_name, font=f_team, fill=(212, 175, 55))
+    draw.text(((w / 2) + (sw / 2) + 24, 102), opp_name, font=f_team, fill=(226, 232, 240))
 
     summary_txt = (
-        f"Players: {len(report['players'])}    ·    Shots: {report['tot_shots']}    ·    "
-        f"Passes: {report['tot_passes']} ({report['tot_psr']}%)    ·    Tackles: {report['tot_tackles']}"
+        f"{len(report['players'])} Players   ·   {report['tot_shots']} Shots   ·   "
+        f"{report['tot_psr']}% Pass   ·   {report['tot_tackles']} Tackles"
     )
-    if report.get("motm_name"):
-        summary_txt += f"    ·    MOTM: {report['motm_name']} ({report['motm_rating']:.1f})"
     sum_w = draw.textlength(summary_txt, font=f_sub)
-    draw.text(((w - sum_w) / 2, 186), summary_txt, font=f_sub, fill=(148, 163, 184))
+    draw.text(((w - sum_w) / 2, 177), summary_txt, font=f_sub, fill=(148, 163, 184))
 
-    y = header_h + 6
-    name_col_right = 330
-    rat_x0, rat_x1 = 356, 456
+    y = header_h + 4
+    name_col_right = 252
+    rat_x0, rat_x1 = 266, 352
 
     for gname, cols, plist in grouped:
-        draw.text((40, y + 10), gname, font=f_sec, fill=(248, 250, 252))
-        y += 50
+        draw.text((26, y + 10), gname, font=f_sec, fill=(248, 250, 252))
+        y += 48
 
-        draw.rectangle((24, y, w - 24, y + 40), fill=(16, 20, 29))
-        draw.rectangle((rat_x0, y, rat_x1, y + 40), fill=(26, 39, 68))
+        draw.rectangle((16, y, w - 16, y + 42), fill=(16, 20, 29))
+        draw.rectangle((rat_x0, y, rat_x1, y + 42), fill=(26, 39, 68))
 
         p_hdr_w = draw.textlength("Player", font=f_col)
-        draw.text((name_col_right - p_hdr_w, y + 9), "Player", font=f_col, fill=(203, 213, 225))
+        draw.text((name_col_right - p_hdr_w, y + 10), "Player", font=f_col, fill=(203, 213, 225))
 
         rw = draw.textlength("RAT", font=f_col)
-        draw.text(((rat_x0 + rat_x1 - rw) / 2, y + 9), "RAT", font=f_col, fill=(248, 250, 252))
+        draw.text(((rat_x0 + rat_x1 - rw) / 2, y + 10), "RAT", font=f_col, fill=(248, 250, 252))
 
         other_cols = cols[1:]
-        span_w = (w - 48 - rat_x1) / max(len(other_cols), 1)
+        span_w = (w - 20 - rat_x1) / max(len(other_cols), 1)
         for idx, cname in enumerate(other_cols):
             cx = rat_x1 + span_w * (idx + 0.5)
             cw_i = draw.textlength(cname, font=f_col)
-            draw.text((cx - cw_i / 2, y + 9), cname, font=f_col, fill=(203, 213, 225))
+            draw.text((cx - cw_i / 2, y + 10), cname, font=f_col, fill=(203, 213, 225))
 
-        y += 42
+        y += 44
 
         for r_idx, p in enumerate(plist):
             row_bg = (20, 25, 36) if r_idx % 2 == 0 else (15, 19, 28)
-            draw.rectangle((24, y, w - 24, y + row_h - 2), fill=row_bg)
+            draw.rectangle((16, y, w - 16, y + row_h - 2), fill=row_bg)
 
             is_motm = bool(p.get("is_motm"))
             rat_bg = (212, 175, 55) if is_motm else (28, 43, 75)
             rat_fg = (12, 15, 22) if is_motm else (241, 245, 249)
             draw.rectangle((rat_x0, y, rat_x1, y + row_h - 2), fill=rat_bg)
 
-            pname = p["name"]
-            if is_motm:
-                pname = f"★ {pname}"
-            pname = pname[:22]
+            raw_name = f"★ {p['name']}" if is_motm else p["name"]
+            pname = _fit_text(draw, raw_name, f_row, name_col_right - 26)
             pw = draw.textlength(pname, font=f_row)
             draw.text(
-                (name_col_right - pw, y + 15),
+                (name_col_right - pw, y + 14),
                 pname,
                 font=f_row,
                 fill=(212, 175, 55) if is_motm else (241, 245, 249),
@@ -219,7 +227,7 @@ def render_friendly_report_sync(report: dict, header_label: str = "FRIENDLY MATC
 
             rat_str = f"{p['rating']:.1f}"
             rtw = draw.textlength(rat_str, font=f_row)
-            draw.text(((rat_x0 + rat_x1 - rtw) / 2, y + 15), rat_str, font=f_row, fill=rat_fg)
+            draw.text(((rat_x0 + rat_x1 - rtw) / 2, y + 14), rat_str, font=f_row, fill=rat_fg)
 
             val_map = {
                 "G": str(p["goals"]),
@@ -236,13 +244,13 @@ def render_friendly_report_sync(report: dict, header_label: str = "FRIENDLY MATC
                 v_txt = val_map.get(cname, "0")
                 cx = rat_x1 + span_w * (idx + 0.5)
                 vw = draw.textlength(v_txt, font=f_val)
-                draw.text((cx - vw / 2, y + 15), v_txt, font=f_val, fill=(203, 213, 225))
+                draw.text((cx - vw / 2, y + 14), v_txt, font=f_val, fill=(203, 213, 225))
 
             y += row_h
 
-    foot_txt = f"NEXUS ROYALS FC  ·  {comp_txt} REPORT  ·  MATCH ID #{report['match_id']}"
+    foot_txt = f"NEXUS ROYALS FC  ·  {comp_txt}  ·  #{report['match_id']}"
     ft_w = draw.textlength(foot_txt, font=f_sub)
-    draw.text(((w - ft_w) / 2, h - 36), foot_txt, font=f_sub, fill=(100, 116, 139))
+    draw.text(((w - ft_w) / 2, h - 34), foot_txt, font=f_sub, fill=(100, 116, 139))
 
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)
@@ -254,11 +262,11 @@ def build_league_tag_view(
     leagues: List[str],
     active_league: Optional[str] = None,
 ) -> discord.ui.View:
-    """Two-row persistent button bar for tagging a match and auto-posting to its scoreboard channel."""
+    """Mobile-aligned 4+4+1 persistent button layout (zero orphan wrapping on phones)."""
     view = discord.ui.View(timeout=None)
     for idx, lg in enumerate(leagues[:8]):
         is_sel = bool(active_league and active_league.lower() == lg.lower())
-        row = 0 if idx < 5 else 1
+        row = 0 if idx < 4 else 1
         view.add_item(
             discord.ui.Button(
                 label=lg,
@@ -273,7 +281,7 @@ def build_league_tag_view(
             label="Ignore",
             style=discord.ButtonStyle.danger if is_ign else discord.ButtonStyle.secondary,
             custom_id=f"nrfc_ea_tag:{match_id}:Ignore",
-            row=1,
+            row=2,
         )
     )
     return view
@@ -602,21 +610,42 @@ class ProClubsCog(commands.Cog):
             return "🤝 **Hard-fought draw — solid shift from the squad, we build on this.**"
         return "💪 **Tough result, valuable reps — heads up, we regroup and come back stronger.**"
 
-    def _build_report_sections(self, guild: Optional[discord.Guild], cfg: dict, report: dict) -> List[str]:
+    def _build_recap_embed(
+        self,
+        guild: Optional[discord.Guild],
+        cfg: dict,
+        report: dict,
+        prefix: str,
+        footer_text: str,
+    ) -> discord.Embed:
         players = report.get("players", [])
         clean_sheet = report["opp_goals"] == 0
 
-        atk_items: List[str] = []
+        embed = discord.Embed(
+            title=f"{prefix}  ·  {report['our_name']} {report['our_goals']} – {report['opp_goals']} {report['opp_name']}",
+            description=(
+                f"{self._encouraging_banner(report)}\n"
+                f"🗓️ <t:{report['timestamp']}:f> (<t:{report['timestamp']}:R>)"
+            ),
+            color=GOLD_COLOR,
+            timestamp=datetime.fromtimestamp(report["timestamp"], tz=timezone.utc),
+        )
+
+        # 1. Goals & Assists (one player per line for mobile readability)
+        atk_lines: List[str] = []
         for p in sorted(players, key=lambda x: (x["goals"], x["assists"], x["rating"]), reverse=True):
             parts: List[str] = []
             if p["goals"] > 0:
-                parts.append(f"{p['goals']}G")
+                parts.append(f"**{p['goals']}G**")
             if p["assists"] > 0:
-                parts.append(f"{p['assists']}A")
+                parts.append(f"**{p['assists']}A**")
             if parts:
                 tag = self._resolve_discord_tag(guild, cfg, p["name"])
-                atk_items.append(f"{tag} {' '.join(parts)}")
+                atk_lines.append(f"• {tag} — {' '.join(parts)}")
+        if atk_lines:
+            embed.add_field(name="⚽ Goals & Assists", value="\n".join(atk_lines)[:1024], inline=False)
 
+        # 2. Defense & Tackles (one player per line)
         def_candidates = [
             p for p in players
             if p["group"] != "Goalkeepers" and (
@@ -628,7 +657,7 @@ class ProClubsCog(commands.Cog):
             key=lambda x: (x["tackles_made"], x["group"] == "Defenders", x["rating"]),
             reverse=True,
         )
-        def_items: List[str] = []
+        def_lines: List[str] = []
         for p in def_candidates[:6]:
             tag = self._resolve_discord_tag(guild, cfg, p["name"])
             details: List[str] = []
@@ -640,12 +669,15 @@ class ProClubsCog(commands.Cog):
             if p["passes_made"] >= 4 and p["psr"] >= 80:
                 details.append(f"{p['psr']}% Pass")
             if p["group"] == "Defenders" and clean_sheet:
-                details.append("CS")
+                details.append("Clean Sheet")
             if not details:
                 details.append(f"{p['rating']:.1f} RAT")
-            def_items.append(f"{tag} {' · '.join(details)}")
+            def_lines.append(f"• {tag} — {' · '.join(details)}")
+        if def_lines:
+            embed.add_field(name="🛡️ Defense & Tackles", value="\n".join(def_lines)[:1024], inline=False)
 
-        gk_items: List[str] = []
+        # 3. Goalkeeper (one player per line)
+        gk_lines: List[str] = []
         for p in players:
             if p["group"] == "Goalkeepers":
                 tag = self._resolve_discord_tag(guild, cfg, p["name"])
@@ -654,30 +686,33 @@ class ProClubsCog(commands.Cog):
                     gparts.append(f"{p['psr']}% Pass")
                 if clean_sheet or p["clean_sheet"] > 0:
                     gparts.append("Clean Sheet")
-                gk_items.append(f"{tag} {' · '.join(gparts)}")
+                gk_lines.append(f"• {tag} — {' · '.join(gparts)}")
+        if gk_lines:
+            embed.add_field(name="🧤 Goalkeeper", value="\n".join(gk_lines)[:1024], inline=False)
 
+        # 4. Man of the Match
+        if report.get("motm_name"):
+            motm_tag = self._resolve_discord_tag(guild, cfg, report["motm_name"])
+            embed.add_field(
+                name="★ Man of the Match",
+                value=f"{motm_tag}  (`{report['motm_rating']:.1f}`)",
+                inline=False,
+            )
+
+        # 5. Full Squad Played (easy attendance verification)
         squad_tags = [
             self._resolve_discord_tag(guild, cfg, p["name"])
             for p in sorted(players, key=lambda x: x["rating"], reverse=True)
         ]
-
-        lines = [
-            self._encouraging_banner(report),
-            f"**Match Time:** <t:{report['timestamp']}:F> (<t:{report['timestamp']}:R>)",
-        ]
-        if atk_items:
-            lines.append(f"⚽ **Goals & Assists:** {' · '.join(atk_items)}")
-        if def_items:
-            lines.append(f"🛡️ **Defense & Tackles:** {' · '.join(def_items)}")
-        if gk_items:
-            lines.append(f"🧤 **Goalkeeper:** {' · '.join(gk_items)}")
-        if report.get("motm_name"):
-            motm_tag = self._resolve_discord_tag(guild, cfg, report["motm_name"])
-            lines.append(f"★ **Man of the Match:** {motm_tag} (`{report['motm_rating']:.1f}`)")
         if squad_tags:
-            lines.append(f"📋 **Squad Played ({len(squad_tags)}):** {', '.join(squad_tags)}")
+            embed.add_field(
+                name=f"📋 Squad Played ({len(squad_tags)})",
+                value=", ".join(squad_tags)[:1024],
+                inline=False,
+            )
 
-        return lines
+        embed.set_footer(text=footer_text[:2048])
+        return embed
 
     def _record_friendly_stats(self, cfg: dict, report: dict) -> str:
         match_log = cfg.setdefault("match_log", {})
@@ -695,8 +730,9 @@ class ProClubsCog(commands.Cog):
             "our_goals": int(report["our_goals"]),
             "opp_goals": int(report["opp_goals"]),
             "league": league,
+            "mgmt_summary_msg_id": existing.get("mgmt_summary_msg_id"),
             "posted_channel_id": existing.get("posted_channel_id"),
-            "posted_message_id": existing.get("posted_message_id"),
+            "posted_message_ids": existing.get("posted_message_ids") or [],
             "report": report,
             "players": [
                 {
@@ -778,34 +814,40 @@ class ProClubsCog(commands.Cog):
     async def post_friendly_report(self, channel: discord.TextChannel, report: dict) -> None:
         cfg = self._guild_cfg(channel.guild)
         league = self._record_friendly_stats(cfg, report)
-        self._save_data()
+        mid = str(report.get("match_id") or "")
 
         prefix = league if league != "Untagged" else "Friendly Match"
-        png = await asyncio.to_thread(render_friendly_report_sync, report, prefix)
-        file_obj = discord.File(io.BytesIO(png), filename="friendly_report.png")
-        lines = self._build_report_sections(channel.guild, cfg, report)
+        recap_embed = self._build_recap_embed(
+            channel.guild,
+            cfg,
+            report,
+            prefix=prefix,
+            footer_text=f"Nexus Royals FC · {prefix} ({len(report['players'])} Players) · Select league below to auto-post",
+        )
 
-        embed = discord.Embed(
-            title=f"{prefix}  ·  {report['our_name']} {report['our_goals']} – {report['opp_goals']} {report['opp_name']}",
-            description="\n".join(lines),
-            color=GOLD_COLOR,
-            timestamp=datetime.fromtimestamp(report["timestamp"], tz=timezone.utc),
+        # Post 1: Clean mobile-readable Recap Card
+        summary_msg = await channel.send(
+            embed=recap_embed,
+            allowed_mentions=discord.AllowedMentions.none(),
         )
-        embed.set_image(url="attachment://friendly_report.png")
-        embed.set_footer(
-            text=f"Nexus Royals FC · {prefix} ({len(report['players'])} Players) · Select league below to auto-post"
-        )
+
+        # Post 2: Full-width mobile-optimized HD Stats Image + 4+4+1 League Routing Buttons
+        png = await asyncio.to_thread(render_friendly_report_sync, report, prefix)
+        file_obj = discord.File(io.BytesIO(png), filename="match_stats.png")
         view = build_league_tag_view(
-            str(report.get("match_id") or ""),
+            mid,
             self._get_leagues(cfg),
             active_league=None if league == "Untagged" else league,
         )
         await channel.send(
-            embed=embed,
             file=file_obj,
             view=view,
-            allowed_mentions=discord.AllowedMentions.none(),
         )
+
+        entry = cfg.get("match_log", {}).get(mid)
+        if entry:
+            entry["mgmt_summary_msg_id"] = summary_msg.id
+        self._save_data()
 
     @commands.Cog.listener("on_interaction")
     async def on_league_tag_button(self, interaction: discord.Interaction) -> None:
@@ -840,82 +882,88 @@ class ProClubsCog(commands.Cog):
         target_cid = None if chosen_league == "Ignore" else self._get_route_channel_id(cfg, chosen_league)
         target_ch = interaction.guild.get_channel(target_cid) if target_cid else None
 
+        # Delete any previous cross-posted messages if switching destination or ignoring
         prev_cid = entry.get("posted_channel_id")
-        prev_mid = entry.get("posted_message_id")
-        if prev_cid and prev_mid and (not target_ch or int(prev_cid) != target_ch.id):
+        prev_mids = list(entry.get("posted_message_ids") or [])
+        if entry.get("posted_message_id") and entry["posted_message_id"] not in prev_mids:
+            prev_mids.append(entry["posted_message_id"])
+
+        if prev_cid and prev_mids and (not target_ch or int(prev_cid) != target_ch.id):
             old_ch = interaction.guild.get_channel(int(prev_cid))
             if isinstance(old_ch, discord.TextChannel):
-                try:
-                    old_msg = await old_ch.fetch_message(int(prev_mid))
-                    await old_msg.delete()
-                except Exception:
-                    pass
+                for old_mid in prev_mids:
+                    try:
+                        old_msg = await old_ch.fetch_message(int(old_mid))
+                        await old_msg.delete()
+                    except Exception:
+                        pass
             entry["posted_channel_id"] = None
-            entry["posted_message_id"] = None
+            entry["posted_message_ids"] = []
+            entry.pop("posted_message_id", None)
 
         posted_status = ""
+        report = entry.get("report")
         if isinstance(target_ch, discord.TextChannel):
-            already_there = entry.get("posted_channel_id") == target_ch.id and entry.get("posted_message_id")
-            if not already_there:
-                report = entry.get("report")
-                file_obj: Optional[discord.File] = None
-                if report:
-                    png = await asyncio.to_thread(render_friendly_report_sync, report, chosen_league)
-                    file_obj = discord.File(io.BytesIO(png), filename="match_report.png")
-                    desc_lines = self._build_report_sections(interaction.guild, cfg, report)
-                    pub_embed = discord.Embed(
-                        title=f"{chosen_league}  ·  {report['our_name']} {report['our_goals']} – {report['opp_goals']} {report['opp_name']}",
-                        description="\n".join(desc_lines),
-                        color=GOLD_COLOR,
-                        timestamp=datetime.fromtimestamp(report["timestamp"], tz=timezone.utc),
+            already_there = entry.get("posted_channel_id") == target_ch.id and bool(entry.get("posted_message_ids"))
+            if not already_there and report:
+                try:
+                    pub_embed = self._build_recap_embed(
+                        interaction.guild,
+                        cfg,
+                        report,
+                        prefix=chosen_league,
+                        footer_text=f"Nexus Royals FC · {chosen_league} Match Report ({len(report['players'])} Players)",
                     )
-                    pub_embed.set_image(url="attachment://match_report.png")
-                    pub_embed.set_footer(text=f"Nexus Royals FC · {chosen_league} Match Report ({len(report['players'])} Players)")
-                elif interaction.message and interaction.message.embeds:
-                    pub_embed = interaction.message.embeds[0].copy()
-                    pub_embed.title = f"{chosen_league}  ·  {entry['our_name']} {entry['our_goals']} – {entry['opp_goals']} {entry['opp_name']}"
-                    pub_embed.set_footer(text=f"Nexus Royals FC · {chosen_league} Match Report")
-                else:
-                    pub_embed = None
+                    m1 = await target_ch.send(
+                        embed=pub_embed,
+                        allowed_mentions=discord.AllowedMentions.none(),
+                    )
+                    png = await asyncio.to_thread(render_friendly_report_sync, report, chosen_league)
+                    file_obj = discord.File(io.BytesIO(png), filename="match_stats.png")
+                    m2 = await target_ch.send(file=file_obj)
 
-                if pub_embed:
-                    try:
-                        send_kwargs = {
-                            "embed": pub_embed,
-                            "allowed_mentions": discord.AllowedMentions.none(),
-                        }
-                        if file_obj:
-                            send_kwargs["file"] = file_obj
-                        sent = await target_ch.send(**send_kwargs)
-                        entry["posted_channel_id"] = target_ch.id
-                        entry["posted_message_id"] = sent.id
-                        posted_status = f"Auto-posted to #{target_ch.name}"
-                    except Exception as e:
-                        posted_status = f"Auto-post failed ({e})"
-            else:
+                    entry["posted_channel_id"] = target_ch.id
+                    entry["posted_message_ids"] = [m1.id, m2.id]
+                    posted_status = f"Auto-posted to #{target_ch.name}"
+                except Exception as e:
+                    posted_status = f"Auto-post failed ({e})"
+            elif already_there:
                 posted_status = f"Already posted in #{target_ch.name}"
 
         self._save_data()
 
-        msg = interaction.message
-        if msg and msg.embeds:
-            emb = msg.embeds[0].copy()
-            label = "Ignored Match" if chosen_league == "Ignore" else chosen_league
-            emb.title = f"{label}  ·  {entry['our_name']} {entry['our_goals']} – {entry['opp_goals']} {entry['opp_name']}"
-            foot = f"Nexus Royals FC · {label} ({len(entry.get('players', []))} Players) · Tagged by {interaction.user.display_name}"
-            if posted_status:
-                foot = f"{posted_status} · {foot}"
-            emb.set_footer(text=foot[:2048])
-            new_view = build_league_tag_view(match_id, self._get_leagues(cfg), active_league=chosen_league)
+        # Update buttons on the stats-sheet message
+        label = "Ignored Match" if chosen_league == "Ignore" else chosen_league
+        new_view = build_league_tag_view(match_id, self._get_leagues(cfg), active_league=chosen_league)
+        if interaction.message:
             try:
-                await msg.edit(embed=emb, view=new_view)
+                await interaction.message.edit(view=new_view)
+            except Exception:
+                pass
+
+        # Update the paired recap embed in #management-team
+        mgmt_summary_id = entry.get("mgmt_summary_msg_id")
+        if mgmt_summary_id and report and isinstance(interaction.channel, discord.TextChannel):
+            try:
+                sum_msg = await interaction.channel.fetch_message(int(mgmt_summary_id))
+                foot = f"Nexus Royals FC · {label} ({len(report['players'])} Players) · Tagged by {interaction.user.display_name}"
+                if posted_status:
+                    foot = f"{posted_status} · {foot}"
+                updated_embed = self._build_recap_embed(
+                    interaction.guild,
+                    cfg,
+                    report,
+                    prefix=label,
+                    footer_text=foot,
+                )
+                await sum_msg.edit(embed=updated_embed)
             except Exception:
                 pass
 
         if chosen_league not in ("Ignore", "Scrim") and not target_ch:
             await interaction.followup.send(
                 f"Tagged as **{chosen_league}** (no scoreboard channel linked yet). "
-                f"Link one anytime with `/ea route league:{chosen_league} channel:#your-channel`.",
+                f"Link one with `/ea route league:{chosen_league} channel:#your-channel`.",
                 ephemeral=True,
             )
         elif posted_status:

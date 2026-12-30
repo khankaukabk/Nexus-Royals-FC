@@ -624,14 +624,16 @@ class ProClubsCog(commands.Cog):
         embed = discord.Embed(
             title=f"{prefix}  ·  {report['our_name']} {report['our_goals']} – {report['opp_goals']} {report['opp_name']}",
             description=(
-                f"{self._encouraging_banner(report)}\n"
-                f"🗓️ <t:{report['timestamp']}:f> (<t:{report['timestamp']}:R>)"
+                f"{self._encouraging_banner(report)}\n\n"
+                f"🗓️ <t:{report['timestamp']}:f> (<t:{report['timestamp']}:R>)\n\u200b"
             ),
             color=GOLD_COLOR,
             timestamp=datetime.fromtimestamp(report["timestamp"], tz=timezone.utc),
         )
 
-        # 1. Goals & Assists (one player per line for mobile readability)
+        fields: List[Tuple[str, str]] = []
+
+        # 1. Goals & Assists
         atk_lines: List[str] = []
         for p in sorted(players, key=lambda x: (x["goals"], x["assists"], x["rating"]), reverse=True):
             parts: List[str] = []
@@ -643,9 +645,9 @@ class ProClubsCog(commands.Cog):
                 tag = self._resolve_discord_tag(guild, cfg, p["name"])
                 atk_lines.append(f"• {tag} — {' '.join(parts)}")
         if atk_lines:
-            embed.add_field(name="⚽ Goals & Assists", value="\n".join(atk_lines)[:1024], inline=False)
+            fields.append(("⚽ Goals & Assists", "\n".join(atk_lines)))
 
-        # 2. Defense & Tackles (one player per line)
+        # 2. Defense & Tackles
         def_candidates = [
             p for p in players
             if p["group"] != "Goalkeepers" and (
@@ -674,9 +676,9 @@ class ProClubsCog(commands.Cog):
                 details.append(f"{p['rating']:.1f} RAT")
             def_lines.append(f"• {tag} — {' · '.join(details)}")
         if def_lines:
-            embed.add_field(name="🛡️ Defense & Tackles", value="\n".join(def_lines)[:1024], inline=False)
+            fields.append(("🛡️ Defense & Tackles", "\n".join(def_lines)))
 
-        # 3. Goalkeeper (one player per line)
+        # 3. Goalkeeper
         gk_lines: List[str] = []
         for p in players:
             if p["group"] == "Goalkeepers":
@@ -688,28 +690,28 @@ class ProClubsCog(commands.Cog):
                     gparts.append("Clean Sheet")
                 gk_lines.append(f"• {tag} — {' · '.join(gparts)}")
         if gk_lines:
-            embed.add_field(name="🧤 Goalkeeper", value="\n".join(gk_lines)[:1024], inline=False)
+            fields.append(("🧤 Goalkeeper", "\n".join(gk_lines)))
 
         # 4. Man of the Match
         if report.get("motm_name"):
             motm_tag = self._resolve_discord_tag(guild, cfg, report["motm_name"])
-            embed.add_field(
-                name="★ Man of the Match",
-                value=f"{motm_tag}  (`{report['motm_rating']:.1f}`)",
-                inline=False,
-            )
+            fields.append(("★ Man of the Match", f"{motm_tag}  (`{report['motm_rating']:.1f}`)"))
 
-        # 5. Full Squad Played (easy attendance verification)
+        # 5. Squad Played
         squad_tags = [
             self._resolve_discord_tag(guild, cfg, p["name"])
             for p in sorted(players, key=lambda x: x["rating"], reverse=True)
         ]
         if squad_tags:
-            embed.add_field(
-                name=f"📋 Squad Played ({len(squad_tags)})",
-                value=", ".join(squad_tags)[:1024],
-                inline=False,
-            )
+            fields.append((f"📋 Squad Played ({len(squad_tags)})", ", ".join(squad_tags)))
+
+        # Add clean mobile vertical spacing between every section except the last
+        for idx, (fname, fval) in enumerate(fields):
+            if idx < len(fields) - 1:
+                val = fval[:1020] + "\n\u200b"
+            else:
+                val = fval[:1024]
+            embed.add_field(name=fname, value=val, inline=False)
 
         embed.set_footer(text=footer_text[:2048])
         return embed

@@ -104,22 +104,27 @@ def render_broadcast_banner_sync(
     img = Image.new("RGB", (w, h), (11, 14, 20))
     draw = ImageDraw.Draw(img)
 
-    # Subtle layered slate card & Royal Gold accent frame
+    # Layered slate card & Royal Gold accent frame
     draw.rounded_rectangle((36, 36, w - 36, h - 36), radius=24, fill=(18, 23, 33), outline=(212, 175, 55), width=3)
     draw.rectangle((36, 36, 50, h - 36), fill=(212, 175, 55))
 
-    f_tag = _load_stream_font(True, 24)
-    f_club = _load_stream_font(True, 26)
-    f_name = _load_stream_font(True, 64)
-    f_title = _load_stream_font(False, 34)
-    f_meta = _load_stream_font(True, 28)
+    f_tag = _load_stream_font(True, 22)
+    f_club = _load_stream_font(True, 24)
+    f_name = _load_stream_font(True, 60)
+    f_title = _load_stream_font(False, 32)
+    f_meta = _load_stream_font(True, 25)
 
-    # LIVE badge pill
-    draw.rounded_rectangle((96, 84, 260, 134), radius=12, fill=(210, 38, 48))
-    draw.ellipse((116, 100, 134, 118), fill=(255, 255, 255))
-    draw.text((146, 94), "LIVE NOW", font=f_tag, fill=(255, 255, 255))
+    # Auto-sized LIVE NOW red badge pill (no overflow)
+    live_txt = "LIVE NOW"
+    live_w = draw.textlength(live_txt, font=f_tag)
+    pill_x0, pill_y0, pill_y1 = 96, 84, 134
+    pill_x1 = int(pill_x0 + 20 + 16 + 12 + live_w + 24)
+    draw.rounded_rectangle((pill_x0, pill_y0, pill_x1, pill_y1), radius=12, fill=(210, 38, 48))
+    draw.ellipse((pill_x0 + 18, pill_y0 + 17, pill_x0 + 34, pill_y0 + 33), fill=(255, 255, 255))
+    draw.text((pill_x0 + 46, pill_y0 + 12), live_txt, font=f_tag, fill=(255, 255, 255))
 
-    draw.text((284, 94), f"NEXUS ROYALS FC  ·  {platform_label.upper()}", font=f_club, fill=(212, 175, 55))
+    club_txt = f"NEXUS ROYALS FC  ·  {platform_label.upper()}"
+    draw.text((pill_x1 + 26, pill_y0 + 11), club_txt, font=f_club, fill=(212, 175, 55))
 
     text_x = 96
     if avatar_bytes:
@@ -135,17 +140,25 @@ def render_broadcast_banner_sync(
         except Exception:
             pass
 
+    max_text_w = (w - 96) - text_x
+    clean_name = display_name.strip()
+    while len(clean_name) > 3 and draw.textlength(clean_name, font=f_name) > max_text_w:
+        clean_name = clean_name[:-1]
+
     clean_title = (title or "Matchday Live Broadcast").strip()
-    if len(clean_title) > 54:
-        clean_title = clean_title[:51] + "..."
+    while len(clean_title) > 6 and draw.textlength(clean_title, font=f_title) > max_text_w:
+        clean_title = clean_title[:-4].rstrip() + "..."
 
-    draw.text((text_x, 214), display_name[:26], font=f_name, fill=(248, 250, 252))
-    draw.text((text_x, 302), clean_title, font=f_title, fill=(203, 213, 225))
+    draw.text((text_x, 214), clean_name, font=f_name, fill=(248, 250, 252))
+    draw.text((text_x, 300), clean_title, font=f_title, fill=(203, 213, 225))
 
-    # Bottom bar
+    # Bottom bar with exact right-aligned label inside inner margin
     draw.line((96, 474, w - 96, 474), fill=(38, 46, 62), width=2)
-    draw.text((96, 508), f"PLAYING:  {(game or 'EA Sports FC 27').upper()}", font=f_meta, fill=(212, 175, 55))
-    draw.text((w - 430, 508), "WATCH LIVE BROADCAST", font=f_meta, fill=(148, 163, 184))
+    left_meta = f"PLAYING:  {(game or 'EA Sports FC 27').upper()}"
+    right_meta = "WATCH LIVE BROADCAST"
+    right_w = draw.textlength(right_meta, font=f_meta)
+    draw.text((96, 510), left_meta, font=f_meta, fill=(212, 175, 55))
+    draw.text((w - 96 - right_w, 510), right_meta, font=f_meta, fill=(148, 163, 184))
 
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)

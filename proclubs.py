@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -493,28 +494,92 @@ class ProClubsCog(commands.Cog):
             "motm_rating": motm_player["rating"] if motm_player else 0.0,
         }
 
+    def _extract_club_id_from_input(self, raw: str) -> Optional[str]:
+        val = (raw or "").strip()
+        if val.isdigit():
+            return val
+        for pat in (
+            r"clubId=(\d+)",
+            r"clubIds=(\d+)",
+            r"gen[45]-(\d+)",
+            r"/club/(\d+)",
+            r"/clubs/(\d+)",
+            r"(\d{4,10})",
+        ):
+            m = re.search(pat, val, flags=re.IGNORECASE)
+            if m:
+                return m.group(1)
+        return None
+
+    def _resolve_discord_tag(self, guild: Optional[discord.Guild], cfg: dict, ea_name: str) -> str:
+        links = cfg.get("player_links") or {}
+        key = ea_name.strip().lower()
+        uid = links.get(key)
+        if uid:
+            return f"<@{uid}>"
+        if guild:
+            for m in guild.members:
+                if m.bot:
+                    continue
+                if key in (m.display_name.strip().lower(), m.name.strip().lower()):
+                    return m.mention
+        return f"**{ea_name}**"
+
+    def _build_highlights_line(self, guild: Optional[discord.Guild], cfg: dict, players: List[dict]) -> str:
+        items: List[str] = []
+        for p in sorted(players, key=lambda x: (x["goals"], x["assists"], x["saves"], x["rating"]), reverse=True):
+            parts: List[str] = []
+            if p["goals"] > 0:
+                parts.append(f"{p['goals']}G")
+            if p["assists"] > 0:
+                parts.append(f"{p['assists']}A")
+            if p["saves"] >= 3 or (p["group"] == "Goalkeepers" and p["saves"] > 0):
+                parts.append(f"{p['saves']} Saves")
+            if parts:
+                tag = self._resolve_discord_tag(guild, cfg, p["name"])
+                items.append(f"{tag} {' '.join(parts)}")
+        return " · ".join(items)
+
+    def _record_friendly_stats(self, cfg: dict, report: dict) -> None:
+        recorded = cfg.setdefault("recorded_stat_matches", [])
+        mid = str(report.get("match_id") or "")
+        if mid and mid in recorded:
+            return
+        career = cfg.setdefault("career_stats", {})
+        for p in report.get("players", []):
+            key = p["name"].strip().lower()
+            rec = career.setdefault(
+                key,
+                {"name": p["name"], "games": 0, "goals": 0, "assists": 0, "saves": 0, "cs": 0, "motm": 0},
+            )
+            rec["name"] = p["name"]
+            rec["games"] += 1
+            rec["goals"] += int(p["goals"])
+            rec["assists"] += int(p["assists"])
+            rec["saves"] += int(p["saves"])
+            if p["group"] == "Goalkeepers" and p["clean_sheet"] > 0:
+                rec["cs"] += 1
+            if p.get("is_motm"):
+                rec["motm"] += 1
+        if mid:
+            recorded.append(mid)
+            cfg["recorded_stat_matches"] = recorded[-200:]
+
     async def post_friendly_report(self, channel: discord.TextChannel, report: dict) -> None:
+        cfg = self._guild_cfg(channel.guild)
+        self._record_friendly_stats(cfg, report)
+        self._save_data()
+
         png = await asyncio.to_thread(render_friendly_report_sync, report)
         file_obj = discord.File(io.BytesIO(png), filename="friendly_report.png")
 
-        scorers = [
-            f"{p['name']}" + (f" ×{p['goals']}" if p["goals"] > 1 else "")
-            for p in report["players"]
-            if p["goals"] > 0
-        ]
-        assisters = [
-            f"{p['name']}" + (f" ×{p['assists']}" if p["assists"] > 1 else "")
-            for p in report["players"]
-            if p["assists"] > 0
-        ]
-
+        highlights = self._build_highlights_line(channel.guild, cfg, report["players"])
         lines = [f"**Kickoff / Full-Time:** <t:{report['timestamp']}:F> (<t:{report['timestamp']}:R>)"]
-        if scorers:
-            lines.append(f"**Goals:** {', '.join(scorers)}")
-        if assisters:
-            lines.append(f"**Assists:** {', '.join(assisters)}")
+        if highlights:
+            lines.append(f"**Highlights:** {highlights}")
         if report.get("motm_name"):
-            lines.append(f"**Man of the Match:** ★ **{report['motm_name']}** (`{report['motm_rating']:.1f}`)")
+            motm_tag = self._resolve_discord_tag(channel.guild, cfg, report["motm_name"])
+            lines.append(f"**Man of the Match:** ★ {motm_tag} (`{report['motm_rating']:.1f}`)")
 
         embed = discord.Embed(
             title=f"Friendly Match  ·  {report['our_name']} {report['our_goals']} – {report['opp_goals']} {report['opp_name']}",
@@ -524,7 +589,11 @@ class ProClubsCog(commands.Cog):
         )
         embed.set_image(url="attachment://friendly_report.png")
         embed.set_footer(text=f"Nexus Royals FC · Friendly Match Stats ({len(report['players'])} Players)")
-        await channel.send(embed=embed, file=file_obj)
+        await channel.send(
+            embed=embed,
+            file=file_obj,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     @tasks.loop(minutes=3)
     async def poll_friendly_matches(self) -> None:
@@ -796,6 +865,61 @@ class ProClubsCog(commands.Cog):
             f"**Target:** {mgmt_ch.mention if mgmt_ch else 'Not Found'} · "
             f"**Last Poll:** {self.last_poll_note}"
         )
+
+
+    @commands.command(name="ea_setup")
+    @commands.has_permissions(manage_messages=True)
+    async def prefix_ea_setup(self, ctx: commands.Context, club_link_or_id: str, platform: str = "common-gen5"):
+        cfg = self._guild_cfg(ctx.guild)
+        cid = self._extract_club_id_from_input(club_link_or_id)
+        if not cid:
+            await ctx.send("Could not find a numeric Club ID in that input. Paste an EA / ProClubsHead URL or numeric Club ID.")
+            return
+        cfg["club_id"] = cid
+        if platform.strip().lower() in ("common-gen5", "common-gen4"):
+            cfg["platform"] = platform.strip().lower()
+        self._save_data()
+        await ctx.send(f"Locked EA Club ID to **`{cid}`** (`{cfg['platform']}`). Run `!ea_pull` to test now.")
+
+    @commands.command(name="ea_link")
+    @commands.has_permissions(manage_messages=True)
+    async def prefix_ea_link(self, ctx: commands.Context, ea_name: str, member: discord.Member):
+        cfg = self._guild_cfg(ctx.guild)
+        links = cfg.setdefault("player_links", {})
+        links[ea_name.strip().lower()] = member.id
+        self._save_data()
+        await ctx.send(
+            f"Linked EA player **`{ea_name}`** → {member.mention} (will display in match reports without pinging).",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    @commands.command(name="ea_leaders")
+    @commands.has_permissions(manage_messages=True)
+    async def prefix_ea_leaders(self, ctx: commands.Context):
+        cfg = self._guild_cfg(ctx.guild)
+        career = cfg.get("career_stats") or {}
+        if not career:
+            await ctx.send("No friendly match stats recorded yet. Stats record automatically whenever a friendly match is pulled.")
+            return
+        players = list(career.values())
+        top_g = sorted([p for p in players if p["goals"] > 0], key=lambda x: x["goals"], reverse=True)[:5]
+        top_a = sorted([p for p in players if p["assists"] > 0], key=lambda x: x["assists"], reverse=True)[:5]
+        top_s = sorted([p for p in players if p["saves"] > 0], key=lambda x: x["saves"], reverse=True)[:3]
+
+        lines = []
+        if top_g:
+            lines.append("**Top Scorers:** " + " · ".join(f"{self._resolve_discord_tag(ctx.guild, cfg, p['name'])} {p['goals']}G" for p in top_g))
+        if top_a:
+            lines.append("**Top Assists:** " + " · ".join(f"{self._resolve_discord_tag(ctx.guild, cfg, p['name'])} {p['assists']}A" for p in top_a))
+        if top_s:
+            lines.append("**Top Saves:** " + " · ".join(f"{self._resolve_discord_tag(ctx.guild, cfg, p['name'])} {p['saves']} Saves" for p in top_s))
+
+        embed = discord.Embed(
+            title="Nexus Royals FC · Friendly Match Leaders",
+            description="\n".join(lines) if lines else "No goals, assists, or saves recorded yet.",
+            color=GOLD_COLOR,
+        )
+        await ctx.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
 
 async def setup(bot: commands.Bot):

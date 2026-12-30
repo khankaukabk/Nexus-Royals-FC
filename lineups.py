@@ -27,6 +27,7 @@ CLUB_TZ = ZoneInfo("America/New_York")
 DEFAULT_FORMATION = "3-5-2"
 DEFAULT_TIME = "20:00"  # 8:00 PM EST/EDT
 DEFAULT_MATCH_TYPE = "League"
+SECTION_DIVIDER = "──────────────────"
 
 MATCH_TYPES = [
     "League",
@@ -135,6 +136,16 @@ FORMATIONS: Dict[str, List[Tuple[str, float, float]]] = {
     ],
 }
 
+SELECTION_ORDER: Dict[str, List[str]] = {
+    "3-5-2": ["GK", "LCB", "CB", "RCB", "LM", "LDM", "CAM", "RDM", "RM", "LS", "RS"],
+    "4-2-3-1": ["GK", "LB", "LCB", "RCB", "RB", "LDM", "RDM", "LAM", "CAM", "RAM", "ST"],
+    "4-3-3": ["GK", "LB", "LCB", "RCB", "RB", "CDM", "LCM", "RCM", "LW", "ST", "RW"],
+    "4-1-2-1-2": ["GK", "LB", "LCB", "RCB", "RB", "CDM", "LM", "RM", "CAM", "LS", "RS"],
+    "4-4-2": ["GK", "LB", "LCB", "RCB", "RB", "LM", "LCM", "RCM", "RM", "LS", "RS"],
+    "3-4-1-2": ["GK", "LCB", "CB", "RCB", "LM", "LCM", "RCM", "RM", "CAM", "LS", "RS"],
+    "5-3-2": ["GK", "LWB", "LCB", "CB", "RCB", "RWB", "LCM", "CM", "RCM", "LS", "RS"],
+}
+
 GOLD = (212, 175, 55)
 GOLD_LIGHT = (248, 222, 132)
 OBSIDIAN = (11, 14, 19)
@@ -174,8 +185,25 @@ _SHORT_AVAIL_TIMES = {
 
 
 # ==============================================================================
-# HELPERS: EST DATES/TIMES, MODAL PARSING, AVAILABILITY LINK & FONTS
+# HELPERS: EST DATES/TIMES, SUB FORMATTING, MODAL PARSING & FONTS
 # ==============================================================================
+
+def get_ordered_positions(formation: str) -> List[str]:
+    return SELECTION_ORDER.get(
+        formation,
+        [p[0] for p in reversed(FORMATIONS.get(formation, FORMATIONS[DEFAULT_FORMATION]))],
+    )
+
+
+def format_sub_entry(uid: int, sub_positions: Dict[str, List[str]], bullet: bool = True) -> str:
+    prefix = "• " if bullet else ""
+    pos_list = sub_positions.get(str(uid), [])
+    if "ANY" in pos_list:
+        return f"{prefix}<@{uid}> (`Any Position`)"
+    if pos_list:
+        return f"{prefix}<@{uid}> (`{', '.join(pos_list)}`)"
+    return f"{prefix}<@{uid}>"
+
 
 def build_day_option_dicts(selected_date: Optional[str] = None) -> List[dict]:
     now = datetime.now(CLUB_TZ)
@@ -547,8 +575,153 @@ def render_pitch_sync(
 
 
 # ==============================================================================
-# PUBLIC TEAM SHEET VIEW & DM VIEW
+# PUBLIC TEAM SHEET VIEW, MULTI-POSITION SUB PICKER & DM VIEW
 # ==============================================================================
+
+class SubPositionPickerView(discord.ui.View):
+    def __init__(self, cog: "LineupsCog", lineup_id: str, user_id: int):
+        super().__init__(timeout=300)
+        self.cog = cog
+        self.lineup_id = lineup_id
+        self.user_id = user_id
+
+        data = self.cog.lineups[lineup_id]
+        self.formation = data.get("formation", DEFAULT_FORMATION)
+        self.ordered_positions = get_ordered_positions(self.formation)
+        self.is_already_sub = user_id in data.get("sub_in", [])
+        self.existing_pos: List[str] = list(data.get("sub_positions", {}).get(str(user_id), []))
+        self._build_items()
+
+    def build_prompt(self) -> str:
+        data = self.cog.lineups.get(self.lineup_id, {})
+        title = data.get("title", "Match")
+        if self.is_already_sub:
+            if "ANY" in self.existing_pos:
+                cur = "Any Position"
+            elif self.existing_pos:
+                cur = ", ".join(self.existing_pos)
+            else:
+                cur = "No specific position selected yet"
+            return (
+                f"**Ready to Sub · {title}**\n"
+                f"Currently listed for: **{cur}**\n"
+                "Select one or more positions below to update, or tap **Remove Me** to leave the sub list."
+            )
+        return (
+            f"**Ready to Sub · {title}**\n"
+            "Select all positions you can cover from the dropdown below:"
+        )
+
+    def _build_items(self) -> None:
+        self.clear_items()
+        existing_set = set(self.existing_pos)
+
+        opts: List[discord.SelectOption] = [
+            discord.SelectOption(
+                label="Any Position",
+                value="ANY",
+                description="Happy to fill in anywhere needed",
+                default=("ANY" in existing_set),
+            )
+        ]
+        for pos in self.ordered_positions:
+            opts.append(
+                discord.SelectOption(
+                    label=pos,
+                    value=pos,
+                    default=(pos in existing_set),
+                )
+            )
+
+        sel = discord.ui.Select(
+            placeholder="Choose position(s) to sub in...",
+            min_values=1,
+            max_values=len(opts),
+            options=opts,
+            row=0,
+        )
+        sel.callback = self._on_select_positions
+        self.add_item(sel)
+
+        if self.is_already_sub:
+            btn_rem = discord.ui.Button(
+                label="Remove Me",
+                style=discord.ButtonStyle.danger,
+                row=1,
+            )
+            btn_rem.callback = self._on_remove_sub
+            self.add_item(btn_rem)
+
+    async def _on_select_positions(self, interaction: discord.Interaction):
+        data = self.cog.lineups.get(self.lineup_id)
+        if not data or data.get("locked"):
+            await interaction.response.edit_message(
+                content="This team sheet is locked or no longer active.",
+                view=None,
+            )
+            return
+
+        starter_pos = next(
+            (pos for pos, s in data["slots"].items() if s and int(s["user_id"]) == self.user_id),
+            None,
+        )
+        if starter_pos:
+            await interaction.response.edit_message(
+                content=f"You are starting at **{starter_pos}**. Use **Check In** or **Sub Out** instead.",
+                view=None,
+            )
+            return
+
+        await interaction.response.defer()
+        chosen = list(interaction.data.get("values", []))
+
+        if "ANY" in chosen and len(chosen) > 1:
+            if "ANY" in self.existing_pos:
+                chosen = [p for p in chosen if p != "ANY"]
+            else:
+                chosen = ["ANY"]
+
+        if "ANY" in chosen:
+            final_positions = ["ANY"]
+            display_str = "Any Position"
+        else:
+            chosen_set = set(chosen)
+            final_positions = [p for p in self.ordered_positions if p in chosen_set] or chosen
+            display_str = ", ".join(final_positions)
+
+        sub_in_list: List[int] = data.setdefault("sub_in", [])
+        if self.user_id not in sub_in_list:
+            sub_in_list.append(self.user_id)
+        data.setdefault("sub_positions", {})[str(self.user_id)] = final_positions
+
+        self.cog.save_data()
+        await self.cog.refresh_all_channel_messages(self.lineup_id)
+        await interaction.edit_original_response(
+            content=f"Saved! Listed under **Ready to Sub** for **{display_str}**.",
+            view=None,
+        )
+
+    async def _on_remove_sub(self, interaction: discord.Interaction):
+        data = self.cog.lineups.get(self.lineup_id)
+        if not data or data.get("locked"):
+            await interaction.response.edit_message(
+                content="This team sheet is locked or no longer active.",
+                view=None,
+            )
+            return
+
+        await interaction.response.defer()
+        if self.user_id in data.get("sub_in", []):
+            data["sub_in"].remove(self.user_id)
+        data.get("sub_positions", {}).pop(str(self.user_id), None)
+
+        self.cog.save_data()
+        await self.cog.refresh_all_channel_messages(self.lineup_id)
+        await interaction.edit_original_response(
+            content="Removed from **Ready to Sub**.",
+            view=None,
+        )
+
 
 class LineupPublicView(discord.ui.View):
     def __init__(self, cog: "LineupsCog", locked: bool = False):
@@ -782,6 +955,7 @@ class LineupBuilderView(discord.ui.View):
 
         if uid in data["sub_in"]:
             data["sub_in"].remove(uid)
+        data.get("sub_positions", {}).pop(str(uid), None)
 
         data["slots"][assigned_pos] = {
             "user_id": uid,
@@ -1025,6 +1199,18 @@ class LineupsCog(commands.Cog):
 
     async def cog_load(self) -> None:
         await ensure_fonts()
+        asyncio.create_task(self._refresh_active_on_startup())
+
+    async def _refresh_active_on_startup(self) -> None:
+        await self.bot.wait_until_ready()
+        await asyncio.sleep(2)
+        now = int(time.time())
+        for lid, data in list(self.lineups.items()):
+            if data.get("messages") and not data.get("locked") and data.get("kickoff_ts", 0) > now - 1800:
+                try:
+                    await self.refresh_all_channel_messages(lid)
+                except Exception:
+                    pass
 
     def cog_unload(self) -> None:
         self.reminder_loop.cancel()
@@ -1203,6 +1389,7 @@ class LineupsCog(commands.Cog):
             "messages": [],
             "slots": {},
             "sub_in": [],
+            "sub_positions": {},
             "notified_uids": [],
             "reminded_3h": False,
             "reminded_1h_staff": False,
@@ -1373,13 +1560,26 @@ class LineupsCog(commands.Cog):
             return
 
         sub_in_ids = data.get("sub_in", [])
-        subs_txt = ", ".join(f"<@{u}>" for u in sub_in_ids) if sub_in_ids else "None yet"
+        sub_positions = data.get("sub_positions", {})
+        if sub_in_ids:
+            subs_txt = "\n".join(format_sub_entry(int(u), sub_positions, bullet=True) for u in sub_in_ids)
+        else:
+            subs_txt = "• None yet"
+
+        matching = [
+            f"<@{u}>"
+            for u in sub_in_ids
+            if "ANY" in sub_positions.get(str(u), []) or pos in sub_positions.get(str(u), [])
+        ]
+        match_line = f"**Covers `{pos}` ({len(matching)}):** {', '.join(matching)}\n\n" if matching else ""
+
         embed = discord.Embed(
             title=f"Sub Out Requested · {data['title']}",
             description=(
                 f"<@{player_uid}> requested **Sub Out** at **`{pos}`**.\n"
                 f"**Kickoff:** <t:{data['kickoff_ts']}:F> (<t:{data['kickoff_ts']}:R>)\n\n"
-                f"**Ready to Sub ({len(sub_in_ids)}):** {subs_txt}\n"
+                f"{match_line}"
+                f"**Ready to Sub ({len(sub_in_ids)})**\n{subs_txt}\n\n"
                 "Run `/lineup edit` to assign a replacement."
             ),
             color=0xF24646,
@@ -1420,9 +1620,14 @@ class LineupsCog(commands.Cog):
             lines.append(f"**Sub Out ({len(sub_out)}):** {', '.join(sub_out)}")
         if open_count:
             lines.append(f"**Open Slots:** `{open_count}`")
+
         sub_in_ids = data.get("sub_in", [])
-        subs_txt = ", ".join(f"<@{u}>" for u in sub_in_ids) if sub_in_ids else "None yet"
-        lines.append(f"\n**Ready to Sub ({len(sub_in_ids)}):** {subs_txt}")
+        sub_positions = data.get("sub_positions", {})
+        if sub_in_ids:
+            subs_txt = "\n".join(format_sub_entry(int(u), sub_positions, bullet=True) for u in sub_in_ids)
+            lines.append(f"\n**Ready to Sub ({len(sub_in_ids)})**\n{subs_txt}")
+        else:
+            lines.append("\n**Ready to Sub:** None yet")
 
         embed = discord.Embed(
             title=f"1 Hour to Kickoff · {data['title']}",
@@ -1490,25 +1695,51 @@ class LineupsCog(commands.Cog):
 
     def build_public_content_and_embed(self, data: dict) -> Tuple[str, discord.Embed]:
         slots = data["slots"]
+        formation = data.get("formation", DEFAULT_FORMATION)
         mtype = data.get("match_type", DEFAULT_MATCH_TYPE)
-        checked = sum(1 for s in slots.values() if s and s.get("status") == "checked_in")
-        assigned = len(slots)
+        assigned = sum(1 for s in slots.values() if s and s.get("user_id"))
         locked = data.get("locked", False)
 
         top_content = (
             f"## {data['title']}\n"
             f"<t:{data['kickoff_ts']}:F> (<t:{data['kickoff_ts']}:R>)\n"
-            f"Formation: **{data['formation']}**  ·  **{mtype}**"
+            f"Formation: **{formation}**  ·  **{mtype}**"
         )
 
-        sub_out = [f"**{pos}** (<@{s['user_id']}>)" for pos, s in slots.items() if s and s.get("status") == "sub_out"]
-        sub_in_ids = data.get("sub_in", [])
-        sub_in_txt = ", ".join(f"<@{uid}>" for uid in sub_in_ids) if sub_in_ids else "None yet"
+        ordered_positions = get_ordered_positions(formation)
+        checked_bullets: List[str] = []
+        sub_out_bullets: List[str] = []
 
-        lines = [f"**Checked In:** `{checked}/{assigned}`"]
-        if sub_out:
-            lines.append(f"**Sub Out:** {', '.join(sub_out)}")
-        lines.append(f"**Ready to Sub:** {sub_in_txt}")
+        for pos in ordered_positions:
+            slot = slots.get(pos)
+            if not slot or not slot.get("user_id"):
+                continue
+            uid = int(slot["user_id"])
+            status = slot.get("status", "pending")
+            if status == "checked_in":
+                checked_bullets.append(f"• **{pos}:** <@{uid}>")
+            elif status == "sub_out":
+                sub_out_bullets.append(f"• **{pos}:** <@{uid}>")
+
+        total_slots = assigned or 11
+        lines: List[str] = [f"**Checked In (`{len(checked_bullets)}/{total_slots}`)**"]
+        if checked_bullets:
+            lines.extend(checked_bullets)
+        else:
+            lines.append("• None yet")
+
+        if sub_out_bullets:
+            lines.append(SECTION_DIVIDER)
+            lines.append(f"**Sub Out (`{len(sub_out_bullets)}`)**")
+            lines.extend(sub_out_bullets)
+
+        sub_in_ids = data.get("sub_in", [])
+        sub_positions = data.get("sub_positions", {})
+        if sub_in_ids:
+            lines.append(SECTION_DIVIDER)
+            lines.append(f"**Ready to Sub (`{len(sub_in_ids)}`)**")
+            for uid in sub_in_ids:
+                lines.append(format_sub_entry(int(uid), sub_positions, bullet=True))
 
         bottom_embed = discord.Embed(
             description="\n".join(lines),
@@ -1570,9 +1801,12 @@ class LineupsCog(commands.Cog):
 
         for m in data["messages"]:
             channel = self.bot.get_channel(int(m["channel_id"]))
-            if not channel:
-                valid_msgs.append(m)
-                continue
+            if channel is None:
+                try:
+                    channel = await self.bot.fetch_channel(int(m["channel_id"]))
+                except Exception:
+                    valid_msgs.append(m)
+                    continue
             try:
                 msg = await channel.fetch_message(int(m["message_id"]))
                 file = discord.File(io.BytesIO(png_bytes), filename="lineup.png")
@@ -1758,16 +1992,12 @@ class LineupsCog(commands.Cog):
                     ephemeral=True,
                 )
                 return
-            await interaction.response.defer(ephemeral=True)
-            if uid in data["sub_in"]:
-                data["sub_in"].remove(uid)
-                feedback = "Removed from **Ready to Sub**."
-            else:
-                data["sub_in"].append(uid)
-                feedback = "Added to **Ready to Sub** successfully!"
-            self.save_data()
-            await self.refresh_all_channel_messages(lineup_id)
-            await interaction.followup.send(feedback, ephemeral=True)
+            picker = SubPositionPickerView(self, lineup_id, uid)
+            await interaction.response.send_message(
+                content=picker.build_prompt(),
+                view=picker,
+                ephemeral=True,
+            )
 
     @commands.Cog.listener()
     async def on_interaction(self, interaction: discord.Interaction):

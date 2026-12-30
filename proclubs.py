@@ -15,6 +15,7 @@ try:
     from curl_cffi import requests as cffi_requests
 except ImportError:
     cffi_requests = None
+
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
@@ -24,7 +25,22 @@ GOLD_COLOR = 0xD4AF37
 PROCLUBS_DATA_FILE = Path("proclubs_data.json")
 EST_TZ = ZoneInfo("America/New_York")
 DEFAULT_CLUB_NAME = "Nexus Royals FC"
+DEFAULT_CLUB_ID = "59014"
 DEFAULT_PLATFORM = "common-gen5"
+DEFAULT_MANAGEMENT_CHANNEL_ID = 1393216043551297566
+
+DEFAULT_LEAGUES = ["NACL Pro", "NACL Cas", "DPL", "NAL", "PCA", "NAPC", "Tourney", "Scrim"]
+
+DEFAULT_LEAGUE_ROUTES: Dict[str, Optional[int]] = {
+    "NACL Pro": 1576864285903163392,  # 🏟️│nacl-scoreboard
+    "NACL Cas": 1585511183413415966,  # 🏟️│nacl-cas-scoreboard
+    "DPL": 1576863205706305546,       # 🏟️│dpl-scoreboard
+    "NAL": 1580817753332523048,       # 🏟️│nal-scoreboard
+    "PCA": 1576866565800988794,       # 🏟️│pca-scoreboard
+    "NAPC": 1579365419872161873,      # 🏟️│napc-scoreboard
+    "Tourney": 1584962980481601556,   # 🏟️│tourney-scoreboard
+    "Scrim": None,                    # management-team only
+}
 
 EA_HEADERS = {
     "User-Agent": (
@@ -79,8 +95,8 @@ def _classify_pos(raw_pos: str) -> str:
     return "Midfielders"
 
 
-def render_friendly_report_sync(report: dict) -> bytes:
-    """Render dark-mode + Royal Gold friendly match player stats table modeled on MP+ / Pro Clubs sheets."""
+def render_friendly_report_sync(report: dict, header_label: str = "FRIENDLY MATCH") -> bytes:
+    """Render dark-mode + Royal Gold match player stats table."""
     groups_order = [
         ("Goalkeepers", ["RAT", "G", "A", "SAV", "CS"]),
         ("Defenders", ["RAT", "G", "A", "T", "TKL%", "P", "PSR%"]),
@@ -117,11 +133,10 @@ def render_friendly_report_sync(report: dict) -> bytes:
     f_row = _load_report_font(True, 22)
     f_val = _load_report_font(False, 22)
 
-    # Top Scoreboard Panel
     draw.rounded_rectangle((24, 20, w - 24, header_h - 14), radius=18, fill=(18, 23, 33), outline=(42, 50, 66), width=2)
     draw.rectangle((24, 20, w - 24, 25), fill=(212, 175, 55))
 
-    comp_txt = "FRIENDLY MATCH"
+    comp_txt = (header_label or "FRIENDLY MATCH").upper()
     cw = draw.textlength(comp_txt, font=f_comp)
     draw.text(((w - cw) / 2, 38), comp_txt, font=f_comp, fill=(212, 175, 55))
 
@@ -140,14 +155,12 @@ def render_friendly_report_sync(report: dict) -> bytes:
     )
     draw.text(((w - fw) / 2, 156), ft_label, font=f_sub, fill=res_color)
 
-    # Team names left & right of scoreline
     our_name = report["our_name"][:24]
     opp_name = report["opp_name"][:24]
     ow = draw.textlength(our_name, font=f_team)
     draw.text(((w / 2) - (sw / 2) - 44 - ow, 110), our_name, font=f_team, fill=(212, 175, 55))
     draw.text(((w / 2) + (sw / 2) + 44, 110), opp_name, font=f_team, fill=(226, 232, 240))
 
-    # Summary strip inside scoreboard bottom
     summary_txt = (
         f"Players: {len(report['players'])}    ·    Shots: {report['tot_shots']}    ·    "
         f"Passes: {report['tot_passes']} ({report['tot_psr']}%)    ·    Tackles: {report['tot_tackles']}"
@@ -162,11 +175,9 @@ def render_friendly_report_sync(report: dict) -> bytes:
     rat_x0, rat_x1 = 356, 456
 
     for gname, cols, plist in grouped:
-        # Section title
         draw.text((40, y + 10), gname, font=f_sec, fill=(248, 250, 252))
         y += 50
 
-        # Column headers bar
         draw.rectangle((24, y, w - 24, y + 40), fill=(16, 20, 29))
         draw.rectangle((rat_x0, y, rat_x1, y + 40), fill=(26, 39, 68))
 
@@ -229,8 +240,7 @@ def render_friendly_report_sync(report: dict) -> bytes:
 
             y += row_h
 
-    # Footer
-    foot_txt = f"NEXUS ROYALS FC  ·  EA PRO CLUBS FRIENDLY REPORT  ·  MATCH ID #{report['match_id']}"
+    foot_txt = f"NEXUS ROYALS FC  ·  {comp_txt} REPORT  ·  MATCH ID #{report['match_id']}"
     ft_w = draw.textlength(foot_txt, font=f_sub)
     draw.text(((w - ft_w) / 2, h - 36), foot_txt, font=f_sub, fill=(100, 116, 139))
 
@@ -239,10 +249,40 @@ def render_friendly_report_sync(report: dict) -> bytes:
     return buf.getvalue()
 
 
+def build_league_tag_view(
+    match_id: str,
+    leagues: List[str],
+    active_league: Optional[str] = None,
+) -> discord.ui.View:
+    """Two-row persistent button bar for tagging a match and auto-posting to its scoreboard channel."""
+    view = discord.ui.View(timeout=None)
+    for idx, lg in enumerate(leagues[:8]):
+        is_sel = bool(active_league and active_league.lower() == lg.lower())
+        row = 0 if idx < 5 else 1
+        view.add_item(
+            discord.ui.Button(
+                label=lg,
+                style=discord.ButtonStyle.success if is_sel else discord.ButtonStyle.secondary,
+                custom_id=f"nrfc_ea_tag:{match_id}:{lg}",
+                row=row,
+            )
+        )
+    is_ign = bool(active_league and active_league.lower() == "ignore")
+    view.add_item(
+        discord.ui.Button(
+            label="Ignore",
+            style=discord.ButtonStyle.danger if is_ign else discord.ButtonStyle.secondary,
+            custom_id=f"nrfc_ea_tag:{match_id}:Ignore",
+            row=1,
+        )
+    )
+    return view
+
+
 class ProClubsCog(commands.Cog):
     ea_group = app_commands.Group(
         name="ea",
-        description="Automatic EA Pro Clubs Friendly Match reports posted to #management-team",
+        description="EA Pro Clubs Friendly Match reports, scoreboard routing, and attendance",
         default_permissions=discord.Permissions(manage_messages=True),
     )
 
@@ -277,29 +317,66 @@ class ProClubsCog(commands.Cog):
             str(guild.id),
             {
                 "club_name": DEFAULT_CLUB_NAME,
-                "club_id": "59014",
+                "club_id": DEFAULT_CLUB_ID,
                 "platform": DEFAULT_PLATFORM,
-                "channel_id": None,
+                "channel_id": DEFAULT_MANAGEMENT_CHANNEL_ID,
                 "proxy_base": "",
+                "leagues": list(DEFAULT_LEAGUES),
+                "league_routes": dict(DEFAULT_LEAGUE_ROUTES),
+                "routes_version": 2,
                 "seen_match_ids": [],
+                "match_log": {},
+                "player_links": {},
                 "seeded": False,
             },
         )
         g.setdefault("club_name", DEFAULT_CLUB_NAME)
+        if not g.get("club_id"):
+            g["club_id"] = DEFAULT_CLUB_ID
         g.setdefault("platform", DEFAULT_PLATFORM)
         g.setdefault("seen_match_ids", [])
         g.setdefault("proxy_base", "")
+        g.setdefault("match_log", {})
+        g.setdefault("player_links", {})
+
+        if int(g.get("routes_version") or 0) < 2:
+            g["league_routes"] = dict(DEFAULT_LEAGUE_ROUTES)
+            g["leagues"] = list(DEFAULT_LEAGUES)
+            g["routes_version"] = 2
+            self._save_data()
+        else:
+            routes = g.setdefault("league_routes", {})
+            for k, v in DEFAULT_LEAGUE_ROUTES.items():
+                if k not in routes:
+                    routes[k] = v
+            if not g.get("leagues"):
+                g["leagues"] = list(DEFAULT_LEAGUES)
         return g
+
+    def _get_leagues(self, cfg: dict) -> List[str]:
+        lgs = cfg.get("leagues")
+        if isinstance(lgs, list) and lgs:
+            return [str(x)[:20] for x in lgs[:8]]
+        return list(DEFAULT_LEAGUES)
+
+    def _get_route_channel_id(self, cfg: dict, league: str) -> Optional[int]:
+        routes = cfg.get("league_routes") or {}
+        for k, v in routes.items():
+            if k.lower() == league.lower() and v:
+                return int(v)
+        return None
 
     def _resolve_management_channel(self, guild: discord.Guild, cfg: dict) -> Optional[discord.TextChannel]:
         if cfg.get("channel_id"):
             ch = guild.get_channel(int(cfg["channel_id"]))
             if isinstance(ch, discord.TextChannel):
                 return ch
-        # Always locate existing #management-team — never create a new channel
-        for ch in guild.text_channels:
-            if "management-team" in ch.name.lower() or "management" in ch.name.lower():
-                return ch
+        ch = guild.get_channel(DEFAULT_MANAGEMENT_CHANNEL_ID)
+        if isinstance(ch, discord.TextChannel):
+            return ch
+        for c in guild.text_channels:
+            if "management-team" in c.name.lower() or "management" in c.name.lower():
+                return c
         return None
 
     async def _ea_get_json(self, path_and_query: str, proxy_base: str = "") -> Tuple[Optional[object], str]:
@@ -309,7 +386,6 @@ class ProClubsCog(commands.Cog):
         url = f"{base}/{path_and_query.lstrip('/')}"
         status_note = "unknown"
 
-        # 1. Primary: curl_cffi Chrome TLS impersonation (bypasses Akamai on Oracle Cloud)
         if cffi_requests is not None:
             def _fetch_cffi():
                 headers = {
@@ -328,7 +404,6 @@ class ProClubsCog(commands.Cog):
             except Exception as e:
                 status_note = f"curl_cffi {type(e).__name__}"
 
-        # 2. Fallback: aiohttp
         if self.session:
             try:
                 async with self.session.get(url, headers=EA_HEADERS) as resp:
@@ -348,6 +423,7 @@ class ProClubsCog(commands.Cog):
         cname = cfg.get("club_name", DEFAULT_CLUB_NAME).strip()
         plat = cfg.get("platform", DEFAULT_PLATFORM)
         enc = quote(cname)
+        note = "not found"
 
         for endpoint in (
             f"allTimeLeaderboard/search?platform={plat}&clubName={enc}",
@@ -355,7 +431,6 @@ class ProClubsCog(commands.Cog):
         ):
             payload, note = await self._ea_get_json(endpoint, cfg.get("proxy_base", ""))
             if isinstance(payload, list) and payload:
-                # Exact name match first
                 for item in payload:
                     info = item.get("clubInfo") or item
                     nm = str(info.get("name") or item.get("name") or "").strip()
@@ -364,7 +439,6 @@ class ProClubsCog(commands.Cog):
                         cfg["club_id"] = str(cid)
                         self._save_data()
                         return str(cid), note
-                # Fallback first entry
                 first = payload[0]
                 cid = first.get("clubId") or (first.get("clubInfo") or {}).get("clubId")
                 if cid:
@@ -494,7 +568,7 @@ class ProClubsCog(commands.Cog):
             r"gen[45]-(\d+)",
             r"/club/(\d+)",
             r"/clubs/(\d+)",
-            r"(\d{4,10})",
+            r"\b(\d{4,10})\b",
         ):
             m = re.search(pat, val, flags=re.IGNORECASE)
             if m:
@@ -515,77 +589,339 @@ class ProClubsCog(commands.Cog):
                     return m.mention
         return f"**{ea_name}**"
 
-    def _build_highlights_line(self, guild: Optional[discord.Guild], cfg: dict, players: List[dict]) -> str:
-        items: List[str] = []
-        for p in sorted(players, key=lambda x: (x["goals"], x["assists"], x["saves"], x["rating"]), reverse=True):
+    def _encouraging_banner(self, report: dict) -> str:
+        og, opp = report["our_goals"], report["opp_goals"]
+        diff = og - opp
+        if diff >= 4:
+            return "🔥 **Dominant team performance from front to back — clinical display!**"
+        if og > opp and opp == 0:
+            return "🛡️ **Locked-in victory and a clean sheet — top shift across the pitch!**"
+        if og > opp:
+            return "⚡ **Great team win — strong effort from everyone on the pitch!**"
+        if og == opp:
+            return "🤝 **Hard-fought draw — solid shift from the squad, we build on this.**"
+        return "💪 **Tough result, valuable reps — heads up, we regroup and come back stronger.**"
+
+    def _build_report_sections(self, guild: Optional[discord.Guild], cfg: dict, report: dict) -> List[str]:
+        players = report.get("players", [])
+        clean_sheet = report["opp_goals"] == 0
+
+        atk_items: List[str] = []
+        for p in sorted(players, key=lambda x: (x["goals"], x["assists"], x["rating"]), reverse=True):
             parts: List[str] = []
             if p["goals"] > 0:
                 parts.append(f"{p['goals']}G")
             if p["assists"] > 0:
                 parts.append(f"{p['assists']}A")
-            if p["saves"] >= 3 or (p["group"] == "Goalkeepers" and p["saves"] > 0):
-                parts.append(f"{p['saves']} Saves")
             if parts:
                 tag = self._resolve_discord_tag(guild, cfg, p["name"])
-                items.append(f"{tag} {' '.join(parts)}")
-        return " · ".join(items)
+                atk_items.append(f"{tag} {' '.join(parts)}")
 
-    def _record_friendly_stats(self, cfg: dict, report: dict) -> None:
-        recorded = cfg.setdefault("recorded_stat_matches", [])
-        mid = str(report.get("match_id") or "")
-        if mid and mid in recorded:
-            return
-        career = cfg.setdefault("career_stats", {})
-        for p in report.get("players", []):
-            key = p["name"].strip().lower()
-            rec = career.setdefault(
-                key,
-                {"name": p["name"], "games": 0, "goals": 0, "assists": 0, "saves": 0, "cs": 0, "motm": 0},
+        def_candidates = [
+            p for p in players
+            if p["group"] != "Goalkeepers" and (
+                p["tackles_made"] >= 2
+                or (p["group"] == "Defenders" and (p["tackles_made"] >= 1 or p["rating"] >= 7.0 or clean_sheet))
             )
-            rec["name"] = p["name"]
-            rec["games"] += 1
-            rec["goals"] += int(p["goals"])
-            rec["assists"] += int(p["assists"])
-            rec["saves"] += int(p["saves"])
-            if p["group"] == "Goalkeepers" and p["clean_sheet"] > 0:
-                rec["cs"] += 1
-            if p.get("is_motm"):
-                rec["motm"] += 1
-        if mid:
+        ]
+        def_candidates.sort(
+            key=lambda x: (x["tackles_made"], x["group"] == "Defenders", x["rating"]),
+            reverse=True,
+        )
+        def_items: List[str] = []
+        for p in def_candidates[:6]:
+            tag = self._resolve_discord_tag(guild, cfg, p["name"])
+            details: List[str] = []
+            if p["tackles_made"] > 0:
+                t_str = f"{p['tackles_made']} TKL"
+                if p["tackle_att"] > 0:
+                    t_str += f" ({p['tkl_pct']}%)"
+                details.append(t_str)
+            if p["passes_made"] >= 4 and p["psr"] >= 80:
+                details.append(f"{p['psr']}% Pass")
+            if p["group"] == "Defenders" and clean_sheet:
+                details.append("CS")
+            if not details:
+                details.append(f"{p['rating']:.1f} RAT")
+            def_items.append(f"{tag} {' · '.join(details)}")
+
+        gk_items: List[str] = []
+        for p in players:
+            if p["group"] == "Goalkeepers":
+                tag = self._resolve_discord_tag(guild, cfg, p["name"])
+                gparts = [f"{p['saves']} Save" + ("s" if p["saves"] != 1 else "")]
+                if p["passes_made"] >= 3 and p["psr"] >= 80:
+                    gparts.append(f"{p['psr']}% Pass")
+                if clean_sheet or p["clean_sheet"] > 0:
+                    gparts.append("Clean Sheet")
+                gk_items.append(f"{tag} {' · '.join(gparts)}")
+
+        squad_tags = [
+            self._resolve_discord_tag(guild, cfg, p["name"])
+            for p in sorted(players, key=lambda x: x["rating"], reverse=True)
+        ]
+
+        lines = [
+            self._encouraging_banner(report),
+            f"**Match Time:** <t:{report['timestamp']}:F> (<t:{report['timestamp']}:R>)",
+        ]
+        if atk_items:
+            lines.append(f"⚽ **Goals & Assists:** {' · '.join(atk_items)}")
+        if def_items:
+            lines.append(f"🛡️ **Defense & Tackles:** {' · '.join(def_items)}")
+        if gk_items:
+            lines.append(f"🧤 **Goalkeeper:** {' · '.join(gk_items)}")
+        if report.get("motm_name"):
+            motm_tag = self._resolve_discord_tag(guild, cfg, report["motm_name"])
+            lines.append(f"★ **Man of the Match:** {motm_tag} (`{report['motm_rating']:.1f}`)")
+        if squad_tags:
+            lines.append(f"📋 **Squad Played ({len(squad_tags)}):** {', '.join(squad_tags)}")
+
+        return lines
+
+    def _record_friendly_stats(self, cfg: dict, report: dict) -> str:
+        match_log = cfg.setdefault("match_log", {})
+        mid = str(report.get("match_id") or int(time.time()))
+        match_day = datetime.fromtimestamp(report["timestamp"], tz=EST_TZ).strftime("%Y-%m-%d")
+        existing = match_log.get(mid) or {}
+        league = existing.get("league") or "Untagged"
+
+        match_log[mid] = {
+            "match_id": mid,
+            "timestamp": int(report["timestamp"]),
+            "day": match_day,
+            "our_name": report["our_name"],
+            "opp_name": report["opp_name"],
+            "our_goals": int(report["our_goals"]),
+            "opp_goals": int(report["opp_goals"]),
+            "league": league,
+            "posted_channel_id": existing.get("posted_channel_id"),
+            "posted_message_id": existing.get("posted_message_id"),
+            "report": report,
+            "players": [
+                {
+                    "name": p["name"],
+                    "group": p["group"],
+                    "rating": float(p["rating"]),
+                    "goals": int(p["goals"]),
+                    "assists": int(p["assists"]),
+                    "tackles": int(p["tackles_made"]),
+                    "saves": int(p["saves"]),
+                    "cs": 1 if (p["group"] in ("Goalkeepers", "Defenders") and p["clean_sheet"] > 0) else 0,
+                    "motm": 1 if p.get("is_motm") else 0,
+                }
+                for p in report.get("players", [])
+            ],
+        }
+
+        recorded = cfg.setdefault("recorded_stat_matches", [])
+        if mid not in recorded:
             recorded.append(mid)
-            cfg["recorded_stat_matches"] = recorded[-200:]
+            cfg["recorded_stat_matches"] = recorded[-500:]
+        return league
+
+    def _aggregate_from_match_log(
+        self, cfg: dict, league_filter: Optional[str] = None
+    ) -> Tuple[List[dict], int, Dict[str, int]]:
+        match_log = cfg.get("match_log") or {}
+        league_counts: Dict[str, int] = {}
+        agg: Dict[str, dict] = {}
+        matched_games = 0
+
+        for entry in match_log.values():
+            lg = str(entry.get("league") or "Untagged")
+            league_counts[lg] = league_counts.get(lg, 0) + 1
+
+            if league_filter:
+                if lg.lower() != league_filter.lower():
+                    continue
+            else:
+                if lg.lower() == "ignore":
+                    continue
+
+            matched_games += 1
+            mday = entry.get("day") or ""
+            for p in entry.get("players", []):
+                key = p["name"].strip().lower()
+                rec = agg.setdefault(
+                    key,
+                    {
+                        "name": p["name"],
+                        "games": 0,
+                        "days": [],
+                        "goals": 0,
+                        "assists": 0,
+                        "tackles": 0,
+                        "saves": 0,
+                        "cs": 0,
+                        "motm": 0,
+                    },
+                )
+                rec["name"] = p["name"]
+                rec["games"] += 1
+                if mday and mday not in rec["days"]:
+                    rec["days"].append(mday)
+                rec["goals"] += int(p.get("goals", 0))
+                rec["assists"] += int(p.get("assists", 0))
+                rec["tackles"] += int(p.get("tackles", 0))
+                rec["saves"] += int(p.get("saves", 0))
+                rec["cs"] += int(p.get("cs", 0))
+                rec["motm"] += int(p.get("motm", 0))
+
+        players = sorted(
+            agg.values(),
+            key=lambda x: (x["games"], len(x["days"]), x["goals"] + x["assists"]),
+            reverse=True,
+        )
+        return players, matched_games, league_counts
 
     async def post_friendly_report(self, channel: discord.TextChannel, report: dict) -> None:
         cfg = self._guild_cfg(channel.guild)
-        self._record_friendly_stats(cfg, report)
+        league = self._record_friendly_stats(cfg, report)
         self._save_data()
 
-        png = await asyncio.to_thread(render_friendly_report_sync, report)
+        prefix = league if league != "Untagged" else "Friendly Match"
+        png = await asyncio.to_thread(render_friendly_report_sync, report, prefix)
         file_obj = discord.File(io.BytesIO(png), filename="friendly_report.png")
-
-        highlights = self._build_highlights_line(channel.guild, cfg, report["players"])
-        lines = [f"**Kickoff / Full-Time:** <t:{report['timestamp']}:F> (<t:{report['timestamp']}:R>)"]
-        if highlights:
-            lines.append(f"**Highlights:** {highlights}")
-        if report.get("motm_name"):
-            motm_tag = self._resolve_discord_tag(channel.guild, cfg, report["motm_name"])
-            lines.append(f"**Man of the Match:** ★ {motm_tag} (`{report['motm_rating']:.1f}`)")
+        lines = self._build_report_sections(channel.guild, cfg, report)
 
         embed = discord.Embed(
-            title=f"Friendly Match  ·  {report['our_name']} {report['our_goals']} – {report['opp_goals']} {report['opp_name']}",
+            title=f"{prefix}  ·  {report['our_name']} {report['our_goals']} – {report['opp_goals']} {report['opp_name']}",
             description="\n".join(lines),
             color=GOLD_COLOR,
             timestamp=datetime.fromtimestamp(report["timestamp"], tz=timezone.utc),
         )
         embed.set_image(url="attachment://friendly_report.png")
-        embed.set_footer(text=f"Nexus Royals FC · Friendly Match Stats ({len(report['players'])} Players)")
+        embed.set_footer(
+            text=f"Nexus Royals FC · {prefix} ({len(report['players'])} Players) · Select league below to auto-post"
+        )
+        view = build_league_tag_view(
+            str(report.get("match_id") or ""),
+            self._get_leagues(cfg),
+            active_league=None if league == "Untagged" else league,
+        )
         await channel.send(
             embed=embed,
             file=file_obj,
+            view=view,
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    @tasks.loop(minutes=3)
+    @commands.Cog.listener("on_interaction")
+    async def on_league_tag_button(self, interaction: discord.Interaction) -> None:
+        if interaction.type != discord.InteractionType.component:
+            return
+        data = interaction.data or {}
+        cid = str(data.get("custom_id") or "")
+        if not cid.startswith("nrfc_ea_tag:"):
+            return
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            return
+        if not interaction.user.guild_permissions.manage_messages:
+            await interaction.response.send_message("Only management can tag & route match reports.", ephemeral=True)
+            return
+
+        parts = cid.split(":", 2)
+        if len(parts) != 3:
+            return
+        _, match_id, chosen_league = parts
+
+        await interaction.response.defer(ephemeral=True)
+
+        cfg = self._guild_cfg(interaction.guild)
+        match_log = cfg.setdefault("match_log", {})
+        entry = match_log.get(match_id)
+
+        if not entry:
+            await interaction.followup.send("Could not find this match in the log (try re-pulling with `/ea pull`).", ephemeral=True)
+            return
+
+        entry["league"] = chosen_league
+        target_cid = None if chosen_league == "Ignore" else self._get_route_channel_id(cfg, chosen_league)
+        target_ch = interaction.guild.get_channel(target_cid) if target_cid else None
+
+        prev_cid = entry.get("posted_channel_id")
+        prev_mid = entry.get("posted_message_id")
+        if prev_cid and prev_mid and (not target_ch or int(prev_cid) != target_ch.id):
+            old_ch = interaction.guild.get_channel(int(prev_cid))
+            if isinstance(old_ch, discord.TextChannel):
+                try:
+                    old_msg = await old_ch.fetch_message(int(prev_mid))
+                    await old_msg.delete()
+                except Exception:
+                    pass
+            entry["posted_channel_id"] = None
+            entry["posted_message_id"] = None
+
+        posted_status = ""
+        if isinstance(target_ch, discord.TextChannel):
+            already_there = entry.get("posted_channel_id") == target_ch.id and entry.get("posted_message_id")
+            if not already_there:
+                report = entry.get("report")
+                file_obj: Optional[discord.File] = None
+                if report:
+                    png = await asyncio.to_thread(render_friendly_report_sync, report, chosen_league)
+                    file_obj = discord.File(io.BytesIO(png), filename="match_report.png")
+                    desc_lines = self._build_report_sections(interaction.guild, cfg, report)
+                    pub_embed = discord.Embed(
+                        title=f"{chosen_league}  ·  {report['our_name']} {report['our_goals']} – {report['opp_goals']} {report['opp_name']}",
+                        description="\n".join(desc_lines),
+                        color=GOLD_COLOR,
+                        timestamp=datetime.fromtimestamp(report["timestamp"], tz=timezone.utc),
+                    )
+                    pub_embed.set_image(url="attachment://match_report.png")
+                    pub_embed.set_footer(text=f"Nexus Royals FC · {chosen_league} Match Report ({len(report['players'])} Players)")
+                elif interaction.message and interaction.message.embeds:
+                    pub_embed = interaction.message.embeds[0].copy()
+                    pub_embed.title = f"{chosen_league}  ·  {entry['our_name']} {entry['our_goals']} – {entry['opp_goals']} {entry['opp_name']}"
+                    pub_embed.set_footer(text=f"Nexus Royals FC · {chosen_league} Match Report")
+                else:
+                    pub_embed = None
+
+                if pub_embed:
+                    try:
+                        send_kwargs = {
+                            "embed": pub_embed,
+                            "allowed_mentions": discord.AllowedMentions.none(),
+                        }
+                        if file_obj:
+                            send_kwargs["file"] = file_obj
+                        sent = await target_ch.send(**send_kwargs)
+                        entry["posted_channel_id"] = target_ch.id
+                        entry["posted_message_id"] = sent.id
+                        posted_status = f"Auto-posted to #{target_ch.name}"
+                    except Exception as e:
+                        posted_status = f"Auto-post failed ({e})"
+            else:
+                posted_status = f"Already posted in #{target_ch.name}"
+
+        self._save_data()
+
+        msg = interaction.message
+        if msg and msg.embeds:
+            emb = msg.embeds[0].copy()
+            label = "Ignored Match" if chosen_league == "Ignore" else chosen_league
+            emb.title = f"{label}  ·  {entry['our_name']} {entry['our_goals']} – {entry['opp_goals']} {entry['opp_name']}"
+            foot = f"Nexus Royals FC · {label} ({len(entry.get('players', []))} Players) · Tagged by {interaction.user.display_name}"
+            if posted_status:
+                foot = f"{posted_status} · {foot}"
+            emb.set_footer(text=foot[:2048])
+            new_view = build_league_tag_view(match_id, self._get_leagues(cfg), active_league=chosen_league)
+            try:
+                await msg.edit(embed=emb, view=new_view)
+            except Exception:
+                pass
+
+        if chosen_league not in ("Ignore", "Scrim") and not target_ch:
+            await interaction.followup.send(
+                f"Tagged as **{chosen_league}** (no scoreboard channel linked yet). "
+                f"Link one anytime with `/ea route league:{chosen_league} channel:#your-channel`.",
+                ephemeral=True,
+            )
+        elif posted_status:
+            await interaction.followup.send(f"Tagged as **{chosen_league}** — {posted_status}.", ephemeral=True)
+
+    @tasks.loop(seconds=45)
     async def poll_friendly_matches(self) -> None:
         for guild in self.bot.guilds:
             cfg = self._guild_cfg(guild)
@@ -608,7 +944,6 @@ class ProClubsCog(commands.Cog):
 
             seen: List[str] = cfg.setdefault("seen_match_ids", [])
 
-            # First boot: seed existing match IDs silently so restarts never spam old history
             if not cfg.get("seeded"):
                 for m in matches:
                     mid = str(m.get("matchId") or "")
@@ -618,7 +953,6 @@ class ProClubsCog(commands.Cog):
                 self._save_data()
                 continue
 
-            # Post any new friendly matches in chronological order
             new_matches = [m for m in reversed(matches) if str(m.get("matchId") or "") not in seen]
             if not new_matches:
                 continue
@@ -642,7 +976,61 @@ class ProClubsCog(commands.Cog):
         await self.bot.wait_until_ready()
         await asyncio.sleep(10)
 
-    @ea_group.command(name="pull", description="Pull the latest EA Pro Clubs Friendly Match report(s) into #management-team now")
+    def _build_attendance_embed(
+        self,
+        guild: discord.Guild,
+        cfg: dict,
+        league_filter: Optional[str] = None,
+    ) -> Tuple[Optional[discord.Embed], Optional[str]]:
+        players, matched_games, league_counts = self._aggregate_from_match_log(cfg, league_filter=league_filter)
+        if not players:
+            if league_filter:
+                avail = ", ".join(f"`{k}` ({v})" for k, v in sorted(league_counts.items())) or "None yet"
+                return None, (
+                    f"No matches tagged **`{league_filter}`** yet. Click a league button on any match card first.\n"
+                    f"Logged tags: {avail}"
+                )
+            return None, "No friendly matches logged yet. Run `/ea pull` to log recent matches."
+
+        total_apps = sum(p["games"] for p in players) or 1
+        lines: List[str] = []
+        for idx, p in enumerate(players, 1):
+            games = p["games"]
+            days_cnt = len(p["days"])
+            share_pct = (games / total_apps) * 100.0
+            tag = self._resolve_discord_tag(guild, cfg, p["name"])
+
+            stat_bits: List[str] = []
+            if p["goals"] > 0:
+                stat_bits.append(f"{p['goals']}G")
+            if p["assists"] > 0:
+                stat_bits.append(f"{p['assists']}A")
+            if p["tackles"] > 0:
+                stat_bits.append(f"{p['tackles']} TKL")
+            if p["saves"] > 0:
+                stat_bits.append(f"{p['saves']} SAV")
+            stats_txt = f" ({' · '.join(stat_bits)})" if stat_bits else ""
+
+            lines.append(
+                f"`{idx:02d}.` {tag} — **{games}** gm (`{days_cnt}d`) · `{share_pct:.1f}%`{stats_txt}"
+            )
+
+        scope = league_filter.upper() if league_filter else "All Leagues"
+        tag_summary = " · ".join(f"{k}: {v}" for k, v in sorted(league_counts.items()) if k != "Ignore")
+        embed = discord.Embed(
+            title=f"Nexus Royals FC · {scope} Attendance",
+            description="\n".join(lines)[:4000],
+            color=GOLD_COLOR,
+        )
+        embed.set_footer(
+            text=f"{matched_games} Match(es) · {total_apps} Appearances · Tags: {tag_summary or 'None'}"
+        )
+        return embed, None
+
+    # ==========================================================================
+    # SLASH COMMANDS (/ea ...)
+    # ==========================================================================
+    @ea_group.command(name="pull", description="Pull the latest EA Friendly Match report(s) into #management-team now")
     @app_commands.describe(count="How many recent friendly matches to post (1–5, defaults to 1)")
     async def ea_pull(
         self,
@@ -651,23 +1039,11 @@ class ProClubsCog(commands.Cog):
     ):
         await interaction.response.defer(ephemeral=True)
         cfg = self._guild_cfg(interaction.guild)
-        mgmt_ch = self._resolve_management_channel(interaction.guild, cfg)
-        if mgmt_ch is None:
-            await interaction.followup.send(
-                "Could not find `#management-team`. Run `/ea setup` to select your management channel.",
-                ephemeral=True,
-            )
-            return
-
+        mgmt_ch = self._resolve_management_channel(interaction.guild, cfg) or interaction.channel
         club_id, note = await self.resolve_club_id(cfg)
         if not club_id:
-            await interaction.followup.send(
-                f"Could not resolve EA Club ID for **{cfg['club_name']}** (`{note}`).\n"
-                "If EA's search endpoint is rate-limiting Oracle's IP, pass your numeric `club_id` or `proxy_url` via `/ea setup`.",
-                ephemeral=True,
-            )
+            await interaction.followup.send(f"Could not resolve EA Club ID (`{note}`).", ephemeral=True)
             return
-
         plat = cfg.get("platform", DEFAULT_PLATFORM)
         endpoint = f"clubs/matches?platform={plat}&clubIds={club_id}&matchType=friendlyMatch&maxResultCount=5"
         matches, m_note = await self._ea_get_json(endpoint, cfg.get("proxy_base", ""))
@@ -675,139 +1051,228 @@ class ProClubsCog(commands.Cog):
             await interaction.followup.send(f"EA API request failed (`{m_note}`).", ephemeral=True)
             return
         if not matches:
-            await interaction.followup.send(
-                f"Connected to EA (`Club ID {club_id}` · `{m_note}`), but EA currently has **0** recent Friendly Matches cached for **{cfg['club_name']}**.",
-                ephemeral=True,
-            )
+            await interaction.followup.send(f"Connected (`{m_note}`), but 0 recent Friendly Matches cached.", ephemeral=True)
             return
 
         selected = list(reversed(matches[:count]))
         seen = cfg.setdefault("seen_match_ids", [])
-        posted = 0
         for raw_m in selected:
             report = await self.parse_friendly_match(raw_m, club_id, cfg)
             await self.post_friendly_report(mgmt_ch, report)
             mid = str(raw_m.get("matchId") or "")
             if mid and mid not in seen:
                 seen.append(mid)
-            posted += 1
             await asyncio.sleep(1.0)
-
         cfg["seeded"] = True
         cfg["seen_match_ids"] = seen[-60:]
         self._save_data()
         await interaction.followup.send(
-            f"Posted **{posted}** Friendly Match report(s) for **{cfg['club_name']}** (`Club ID {club_id}`) in {mgmt_ch.mention}.",
+            f"Posted **{len(selected)}** Friendly Match report(s) in {mgmt_ch.mention}.",
             ephemeral=True,
         )
 
-    @ea_group.command(name="status", description="Check EA Pro Clubs Friendly Match auto-pull connection & #management-team target")
+    @ea_group.command(name="route", description="View or set which scoreboard channel a league button auto-posts to")
+    @app_commands.describe(
+        league="League button name (leave blank to view all routes)",
+        channel="Target Discord channel (leave blank to keep in #management-team only)",
+    )
+    @app_commands.choices(
+        league=[
+            app_commands.Choice(name="NACL Pro", value="NACL Pro"),
+            app_commands.Choice(name="NACL Cas", value="NACL Cas"),
+            app_commands.Choice(name="DPL", value="DPL"),
+            app_commands.Choice(name="NAL", value="NAL"),
+            app_commands.Choice(name="PCA", value="PCA"),
+            app_commands.Choice(name="NAPC", value="NAPC"),
+            app_commands.Choice(name="Tourney", value="Tourney"),
+            app_commands.Choice(name="Scrim", value="Scrim"),
+        ]
+    )
+    async def ea_route(
+        self,
+        interaction: discord.Interaction,
+        league: Optional[app_commands.Choice[str]] = None,
+        channel: Optional[discord.TextChannel] = None,
+    ):
+        cfg = self._guild_cfg(interaction.guild)
+        routes = cfg.setdefault("league_routes", dict(DEFAULT_LEAGUE_ROUTES))
+
+        if league is None:
+            lines = []
+            for lg in self._get_leagues(cfg):
+                cid = self._get_route_channel_id(cfg, lg)
+                ch = interaction.guild.get_channel(cid) if cid else None
+                lines.append(f"• **{lg}** → {ch.mention if ch else '*#management-team only*'}")
+            embed = discord.Embed(
+                title="Nexus Royals FC · League Auto-Post Channels",
+                description="\n".join(lines),
+                color=GOLD_COLOR,
+            )
+            embed.set_footer(text="Use /ea route league:<League> channel:#channel to change any destination")
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+            return
+
+        routes[league.value] = channel.id if channel else None
+        self._save_data()
+        if channel:
+            await interaction.response.send_message(
+                f"Auto-post route saved: clicking **`{league.value}`** will automatically post the match report to {channel.mention}.",
+                ephemeral=True,
+            )
+        else:
+            await interaction.response.send_message(
+                f"Disabled auto-posting for **`{league.value}`** (it will stay in `#management-team` only).",
+                ephemeral=True,
+            )
+
+    @ea_group.command(name="attendance", description="View season attendance & match appearances by league (private)")
+    @app_commands.describe(
+        league="Optional league filter (leave blank for all non-ignored matches)",
+    )
+    @app_commands.choices(
+        league=[
+            app_commands.Choice(name="All Leagues", value="ALL"),
+            app_commands.Choice(name="NACL Pro", value="NACL Pro"),
+            app_commands.Choice(name="NACL Cas", value="NACL Cas"),
+            app_commands.Choice(name="DPL", value="DPL"),
+            app_commands.Choice(name="NAL", value="NAL"),
+            app_commands.Choice(name="PCA", value="PCA"),
+            app_commands.Choice(name="NAPC", value="NAPC"),
+            app_commands.Choice(name="Tourney", value="Tourney"),
+            app_commands.Choice(name="Scrim", value="Scrim"),
+        ]
+    )
+    async def ea_attendance(
+        self,
+        interaction: discord.Interaction,
+        league: Optional[app_commands.Choice[str]] = None,
+    ):
+        cfg = self._guild_cfg(interaction.guild)
+        lg_filter = None if (league is None or league.value == "ALL") else league.value
+        embed, err = self._build_attendance_embed(interaction.guild, cfg, league_filter=lg_filter)
+        if err:
+            await interaction.response.send_message(err, ephemeral=True)
+            return
+        await interaction.response.send_message(
+            embed=embed,
+            allowed_mentions=discord.AllowedMentions.none(),
+            ephemeral=True,
+        )
+
+    @ea_group.command(name="matches", description="List logged friendly matches filtered by league")
+    @app_commands.describe(league="Optional league filter (e.g. NACL Pro, NACL Cas, DPL, NAL, PCA, NAPC, Tourney)")
+    async def ea_matches(self, interaction: discord.Interaction, league: Optional[str] = None):
+        cfg = self._guild_cfg(interaction.guild)
+        match_log = cfg.get("match_log") or {}
+        entries = sorted(match_log.values(), key=lambda x: int(x.get("timestamp", 0)), reverse=True)
+        if league:
+            entries = [e for e in entries if str(e.get("league", "")).lower() == league.strip().lower()]
+        if not entries:
+            await interaction.response.send_message(
+                f"No logged matches found{f' for `{league}`' if league else ''}.",
+                ephemeral=True,
+            )
+            return
+        lines = []
+        for e in entries[:15]:
+            ts = int(e.get("timestamp", 0))
+            lg = e.get("league") or "Untagged"
+            og, opp = e.get("our_goals", 0), e.get("opp_goals", 0)
+            res = "W" if og > opp else ("D" if og == opp else "L")
+            lines.append(
+                f"• **`{lg}`** · **{res} {og}–{opp}** vs **{e.get('opp_name', 'Opponent')}** "
+                f"({len(e.get('players', []))}p) · <t:{ts}:d>"
+            )
+        embed = discord.Embed(
+            title=f"Nexus Royals FC · Logged Matches{f' ({league.upper()})' if league else ''}",
+            description="\n".join(lines),
+            color=GOLD_COLOR,
+        )
+        embed.set_footer(text=f"Showing latest {min(len(entries), 15)} of {len(entries)} match(es)")
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    @ea_group.command(name="link", description="Link a player's EA gamertag to their Discord profile (non-pinging)")
+    @app_commands.describe(ea_name="Exact EA gamertag shown on match reports", member="Discord member")
+    async def ea_link(self, interaction: discord.Interaction, ea_name: str, member: discord.Member):
+        cfg = self._guild_cfg(interaction.guild)
+        links = cfg.setdefault("player_links", {})
+        links[ea_name.strip().lower()] = member.id
+        self._save_data()
+        await interaction.response.send_message(
+            f"Linked EA player **`{ea_name}`** → {member.mention} (displays without pinging).",
+            allowed_mentions=discord.AllowedMentions.none(),
+            ephemeral=True,
+        )
+
+    @ea_group.command(name="status", description="Check EA Pro Clubs connection, Club ID, and polling status")
     async def ea_status(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
         cfg = self._guild_cfg(interaction.guild)
         club_id, note = await self.resolve_club_id(cfg)
         mgmt_ch = self._resolve_management_channel(interaction.guild, cfg)
-
         embed = discord.Embed(title="EA Pro Clubs · Friendly Match Tracker", color=GOLD_COLOR)
-        embed.add_field(name="Club Name", value=cfg.get("club_name", DEFAULT_CLUB_NAME), inline=True)
-        embed.add_field(name="EA Club ID", value=f"`{club_id}` ({note})" if club_id else f"Unresolved (`{note}`)", inline=True)
-        embed.add_field(name="Match Filter", value="`friendlyMatch` Only", inline=True)
-        embed.add_field(name="Platform", value=f"`{cfg.get('platform', DEFAULT_PLATFORM)}`", inline=True)
-        embed.add_field(name="Target Channel", value=mgmt_ch.mention if mgmt_ch else "Not Found", inline=True)
+        embed.add_field(name="Club", value=f"{cfg.get('club_name')} (`{club_id}` · {note})", inline=True)
+        embed.add_field(name="Platform", value=f"`{cfg.get('platform')}`", inline=True)
+        embed.add_field(name="Inbox Channel", value=mgmt_ch.mention if mgmt_ch else "Not Found", inline=True)
+        embed.add_field(name="Poll Speed", value="Every 45 seconds", inline=True)
         embed.add_field(name="Last Poll", value=self.last_poll_note, inline=True)
         await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @ea_group.command(name="setup", description="Update EA Club Name, Club ID, target management channel, or optional proxy")
-    @app_commands.describe(
-        club_name="Exact EA Pro Clubs team name (defaults to Nexus Royals FC)",
-        club_id="Optional numeric EA Club ID (skips name search)",
-        platform="EA platform (common-gen5 for PS5/Xbox Series/PC)",
-        channel="Existing management channel to post friendly reports into",
-        proxy_url="Optional Cloudflare Worker proxy base URL if Oracle IP hits Akamai 403",
-    )
-    @app_commands.choices(
-        platform=[
-            app_commands.Choice(name="PS5 / Xbox Series X|S / PC (common-gen5)", value="common-gen5"),
-            app_commands.Choice(name="PS4 / Xbox One (common-gen4)", value="common-gen4"),
-        ]
-    )
+    @ea_group.command(name="setup", description="Update EA Club ID/link or management inbox channel")
     async def ea_setup(
         self,
         interaction: discord.Interaction,
-        club_name: Optional[str] = None,
-        club_id: Optional[str] = None,
-        platform: Optional[app_commands.Choice[str]] = None,
+        club_link_or_id: Optional[str] = None,
         channel: Optional[discord.TextChannel] = None,
-        proxy_url: Optional[str] = None,
     ):
         cfg = self._guild_cfg(interaction.guild)
-        if club_name:
-            cfg["club_name"] = club_name.strip()
-            if not club_id:
-                cfg["club_id"] = None
-        if club_id:
-            cfg["club_id"] = club_id.strip()
-        if platform:
-            cfg["platform"] = platform.value
+        if club_link_or_id:
+            cid = self._extract_club_id_from_input(club_link_or_id)
+            if cid:
+                cfg["club_id"] = cid
         if channel:
             cfg["channel_id"] = channel.id
-        if proxy_url is not None:
-            cfg["proxy_base"] = proxy_url.strip()
         self._save_data()
-
         mgmt_ch = self._resolve_management_channel(interaction.guild, cfg)
         await interaction.response.send_message(
-            f"Saved EA Friendly Match config: **{cfg['club_name']}** (`{cfg['platform']}`) → {mgmt_ch.mention if mgmt_ch else 'management channel'}.",
+            f"Saved EA config: Club ID **`{cfg['club_id']}`** (`{cfg['platform']}`) → {mgmt_ch.mention if mgmt_ch else 'management channel'}.",
             ephemeral=True,
         )
 
+    @ea_group.command(name="reset_season", description="Reset logged matches for a specific league or the whole season")
+    @app_commands.describe(league="Optional league name to clear (leave blank to reset all)")
+    async def ea_reset_season(self, interaction: discord.Interaction, league: Optional[str] = None):
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Administrator permission required.", ephemeral=True)
+            return
+        cfg = self._guild_cfg(interaction.guild)
+        if league:
+            mlog = cfg.get("match_log") or {}
+            before = len(mlog)
+            cfg["match_log"] = {
+                mid: e for mid, e in mlog.items()
+                if str(e.get("league", "")).lower() != league.strip().lower()
+            }
+            removed = before - len(cfg["match_log"])
+            self._save_data()
+            await interaction.response.send_message(f"Cleared **{removed}** logged match(es) for **`{league}`**.", ephemeral=True)
+        else:
+            cfg["match_log"] = {}
+            cfg["career_stats"] = {}
+            cfg["recorded_stat_matches"] = []
+            self._save_data()
+            await interaction.response.send_message("Reset the full friendly match log and attendance ledger.", ephemeral=True)
 
-    @commands.command(name="ea_preview")
-    @commands.has_permissions(manage_messages=True)
-    async def prefix_ea_preview(self, ctx: commands.Context):
-        now_ts = int(time.time())
-        sample_report = {
-            "match_id": "94827104",
-            "timestamp": now_ts,
-            "date_label": "30 December 2026  ·  9:30 PM EST",
-            "our_name": "Nexus Royals FC",
-            "opp_name": "Cowabunga",
-            "our_goals": 3,
-            "opp_goals": 0,
-            "result_label": "VICTORY",
-            "tot_shots": 8,
-            "tot_passes": 68,
-            "tot_psr": 74,
-            "tot_tackles": 7,
-            "motm_name": "Ez",
-            "motm_rating": 8.4,
-            "players": [
-                {"name": "S. koba4kov", "group": "Goalkeepers", "rating": 7.1, "goals": 0, "assists": 0, "shots": 0, "passes_made": 4, "pass_att": 5, "psr": 80, "tackles_made": 0, "tackle_att": 0, "tkl_pct": 0, "saves": 4, "clean_sheet": 1, "is_motm": False},
-                {"name": "sosa", "group": "Defenders", "rating": 7.5, "goals": 0, "assists": 0, "shots": 0, "passes_made": 8, "pass_att": 10, "psr": 80, "tackles_made": 2, "tackle_att": 3, "tkl_pct": 67, "saves": 0, "clean_sheet": 1, "is_motm": False},
-                {"name": "Szoboszlai", "group": "Defenders", "rating": 7.3, "goals": 0, "assists": 0, "shots": 0, "passes_made": 7, "pass_att": 9, "psr": 78, "tackles_made": 1, "tackle_att": 1, "tkl_pct": 100, "saves": 0, "clean_sheet": 1, "is_motm": False},
-                {"name": "rin itoshi", "group": "Defenders", "rating": 7.3, "goals": 0, "assists": 0, "shots": 0, "passes_made": 6, "pass_att": 8, "psr": 75, "tackles_made": 1, "tackle_att": 2, "tkl_pct": 50, "saves": 0, "clean_sheet": 1, "is_motm": False},
-                {"name": "Ez", "group": "Midfielders", "rating": 8.4, "goals": 1, "assists": 1, "shots": 2, "passes_made": 17, "pass_att": 19, "psr": 89, "tackles_made": 2, "tackle_att": 2, "tkl_pct": 100, "saves": 0, "clean_sheet": 1, "is_motm": True},
-                {"name": "DIABLO", "group": "Midfielders", "rating": 7.5, "goals": 0, "assists": 1, "shots": 1, "passes_made": 12, "pass_att": 19, "psr": 63, "tackles_made": 1, "tackle_att": 2, "tkl_pct": 50, "saves": 0, "clean_sheet": 1, "is_motm": False},
-                {"name": "ZeRo", "group": "Midfielders", "rating": 7.2, "goals": 0, "assists": 0, "shots": 0, "passes_made": 9, "pass_att": 13, "psr": 69, "tackles_made": 0, "tackle_att": 1, "tkl_pct": 0, "saves": 0, "clean_sheet": 1, "is_motm": False},
-                {"name": "HAZLAND", "group": "Forwards", "rating": 7.7, "goals": 1, "assists": 0, "shots": 3, "passes_made": 3, "pass_att": 4, "psr": 75, "tackles_made": 0, "tackle_att": 0, "tkl_pct": 0, "saves": 0, "clean_sheet": 1, "is_motm": False},
-                {"name": "tortuganinja", "group": "Forwards", "rating": 7.1, "goals": 1, "assists": 0, "shots": 2, "passes_made": 2, "pass_att": 4, "psr": 50, "tackles_made": 0, "tackle_att": 0, "tkl_pct": 0, "saves": 0, "clean_sheet": 1, "is_motm": False},
-            ],
-        }
-        png = await asyncio.to_thread(render_friendly_report_sync, sample_report)
-        file_obj = discord.File(io.BytesIO(png), filename="friendly_report_preview.png")
-        embed = discord.Embed(
-            title="Friendly Match  ·  Nexus Royals FC 3 – 0 Cowabunga (Preview)",
-            description=(
-                f"**Kickoff / Full-Time:** <t:{now_ts}:F>\n"
-                "**Goals:** Ez, HAZLAND, tortuganinja\n"
-                "**Assists:** Ez, DIABLO\n"
-                "**Man of the Match:** ★ **Ez** (`8.4`)"
-            ),
-            color=GOLD_COLOR,
-        )
-        embed.set_image(url="attachment://friendly_report_preview.png")
-        embed.set_footer(text="Nexus Royals FC · Friendly Match Stats Preview")
-        await ctx.send(embed=embed, file=file_obj)
+    # ==========================================================================
+    # PREFIX FALLBACK COMMANDS (!ea_...)
+    # ==========================================================================
+    @commands.command(name="sync_slash")
+    @commands.has_permissions(administrator=True)
+    async def sync_slash_cmd(self, ctx: commands.Context):
+        self.bot.tree.copy_global_to(guild=ctx.guild)
+        synced = await self.bot.tree.sync(guild=ctx.guild)
+        names = ", ".join(f"`/{c.name}`" for c in synced)
+        await ctx.send(f"Synced **{len(synced)}** slash command groups: {names}")
 
     @commands.command(name="ea_pull")
     @commands.has_permissions(manage_messages=True)
@@ -817,7 +1282,7 @@ class ProClubsCog(commands.Cog):
         mgmt_ch = self._resolve_management_channel(ctx.guild, cfg) or ctx.channel
         club_id, note = await self.resolve_club_id(cfg)
         if not club_id:
-            await ctx.send(f"Could not resolve EA Club ID for **{cfg['club_name']}** (`{note}`).")
+            await ctx.send(f"Could not resolve EA Club ID (`{note}`).")
             return
         plat = cfg.get("platform", DEFAULT_PLATFORM)
         endpoint = f"clubs/matches?platform={plat}&clubIds={club_id}&matchType=friendlyMatch&maxResultCount=5"
@@ -826,7 +1291,7 @@ class ProClubsCog(commands.Cog):
             await ctx.send(f"EA API request failed (`{m_note}`).")
             return
         if not matches:
-            await ctx.send(f"Connected to EA (`Club ID {club_id}` · `{m_note}`), but 0 recent Friendly Matches are cached.")
+            await ctx.send(f"Connected (`{m_note}`), but 0 recent Friendly Matches cached.")
             return
         selected = list(reversed(matches[:count]))
         seen = cfg.setdefault("seen_match_ids", [])
@@ -840,36 +1305,17 @@ class ProClubsCog(commands.Cog):
         cfg["seeded"] = True
         cfg["seen_match_ids"] = seen[-60:]
         self._save_data()
-        if mgmt_ch.id != ctx.channel.id:
-            await ctx.send(f"Posted **{len(selected)}** Friendly Match report(s) in {mgmt_ch.mention}.")
 
-    @commands.command(name="ea_status")
+    @commands.command(name="ea_attendance")
     @commands.has_permissions(manage_messages=True)
-    async def prefix_ea_status(self, ctx: commands.Context):
+    async def prefix_ea_attendance(self, ctx: commands.Context, *args: str):
         cfg = self._guild_cfg(ctx.guild)
-        club_id, note = await self.resolve_club_id(cfg)
-        mgmt_ch = self._resolve_management_channel(ctx.guild, cfg)
-        await ctx.send(
-            f"**EA Tracker:** `{cfg.get('club_name')}` (`{cfg.get('platform')}`) · "
-            f"**Club ID:** `{club_id}` (`{note}`) · "
-            f"**Target:** {mgmt_ch.mention if mgmt_ch else 'Not Found'} · "
-            f"**Last Poll:** {self.last_poll_note}"
-        )
-
-
-    @commands.command(name="ea_setup")
-    @commands.has_permissions(manage_messages=True)
-    async def prefix_ea_setup(self, ctx: commands.Context, club_link_or_id: str, platform: str = "common-gen5"):
-        cfg = self._guild_cfg(ctx.guild)
-        cid = self._extract_club_id_from_input(club_link_or_id)
-        if not cid:
-            await ctx.send("Could not find a numeric Club ID in that input. Paste an EA / ProClubsHead URL or numeric Club ID.")
+        league_filter = " ".join(a for a in args if a.strip().lower() != "all").strip() or None
+        embed, err = self._build_attendance_embed(ctx.guild, cfg, league_filter=league_filter)
+        if err:
+            await ctx.send(err)
             return
-        cfg["club_id"] = cid
-        if platform.strip().lower() in ("common-gen5", "common-gen4"):
-            cfg["platform"] = platform.strip().lower()
-        self._save_data()
-        await ctx.send(f"Locked EA Club ID to **`{cid}`** (`{cfg['platform']}`). Run `!ea_pull` to test now.")
+        await ctx.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(name="ea_link")
     @commands.has_permissions(manage_messages=True)
@@ -879,45 +1325,21 @@ class ProClubsCog(commands.Cog):
         links[ea_name.strip().lower()] = member.id
         self._save_data()
         await ctx.send(
-            f"Linked EA player **`{ea_name}`** → {member.mention} (will display in match reports without pinging).",
+            f"Linked EA player **`{ea_name}`** → {member.mention} (displays without pinging).",
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    @commands.command(name="ea_leaders")
+    @commands.command(name="ea_status")
     @commands.has_permissions(manage_messages=True)
-    async def prefix_ea_leaders(self, ctx: commands.Context):
+    async def prefix_ea_status(self, ctx: commands.Context):
         cfg = self._guild_cfg(ctx.guild)
-        career = cfg.get("career_stats") or {}
-        if not career:
-            await ctx.send("No friendly match stats recorded yet. Stats record automatically whenever a friendly match is pulled.")
-            return
-        players = list(career.values())
-        top_g = sorted([p for p in players if p["goals"] > 0], key=lambda x: x["goals"], reverse=True)[:5]
-        top_a = sorted([p for p in players if p["assists"] > 0], key=lambda x: x["assists"], reverse=True)[:5]
-        top_s = sorted([p for p in players if p["saves"] > 0], key=lambda x: x["saves"], reverse=True)[:3]
-
-        lines = []
-        if top_g:
-            lines.append("**Top Scorers:** " + " · ".join(f"{self._resolve_discord_tag(ctx.guild, cfg, p['name'])} {p['goals']}G" for p in top_g))
-        if top_a:
-            lines.append("**Top Assists:** " + " · ".join(f"{self._resolve_discord_tag(ctx.guild, cfg, p['name'])} {p['assists']}A" for p in top_a))
-        if top_s:
-            lines.append("**Top Saves:** " + " · ".join(f"{self._resolve_discord_tag(ctx.guild, cfg, p['name'])} {p['saves']} Saves" for p in top_s))
-
-        embed = discord.Embed(
-            title="Nexus Royals FC · Friendly Match Leaders",
-            description="\n".join(lines) if lines else "No goals, assists, or saves recorded yet.",
-            color=GOLD_COLOR,
+        club_id, note = await self.resolve_club_id(cfg)
+        mgmt_ch = self._resolve_management_channel(ctx.guild, cfg)
+        await ctx.send(
+            f"**EA Tracker:** `{cfg.get('club_name')}` (`{club_id}` · `{note}`) · "
+            f"**Inbox:** {mgmt_ch.mention if mgmt_ch else 'Not Found'} · **Last Poll:** {self.last_poll_note}"
         )
-        await ctx.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(ProClubsCog(bot))
-    for guild in bot.guilds:
-        try:
-            bot.tree.copy_global_to(guild=guild)
-            synced = await bot.tree.sync(guild=guild)
-            print(f"[NRFC] Synced {len(synced)} slash commands (with /stream & /ea) to {guild.name}", flush=True)
-        except Exception as e:
-            print(f"[NRFC] Slash sync failed for {guild.name}: {e}", flush=True)

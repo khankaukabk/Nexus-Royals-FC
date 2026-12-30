@@ -1726,7 +1726,7 @@ async def rename_media(ctx):
     streams_ch = ctx.guild.get_channel(STREAMS_CHANNEL_ID)
     if streams_ch:
         new_name = "🔴│live-streams"
-        new_topic = "Going live? Drop your Twitch, YouTube, or Kick matchday stream links here."
+        new_topic = "Going live? Automatic broadcast alerts & matchday stream links (Twitch, TikTok Live, YouTube, Kick)."
         if streams_ch.name != new_name or streams_ch.topic != new_topic:
             await streams_ch.edit(name=new_name, topic=new_topic)
         updated.append(streams_ch.mention)
@@ -1846,8 +1846,17 @@ def _is_clip_msg(msg):
     return has_file or has_link or has_fwd or has_user_embed
 
 def _is_stream_msg(msg):
+    if msg.author.bot or getattr(msg, "webhook_id", None) is not None:
+        return True
     raw = (msg.content or "").strip().lower()
-    return ("http://" in raw or "https://" in raw) or len(msg.attachments) > 0 or bool(getattr(msg, "message_snapshots", None))
+    stream_domains = (
+        "http://", "https://", "www.",
+        "twitch.tv/", "tiktok.com/", "vm.tiktok.com/",
+        "youtube.com/", "youtu.be/", "kick.com/",
+    )
+    has_url = any(d in raw for d in stream_domains)
+    has_embed = len(msg.embeds) > 0
+    return has_url or has_embed or len(msg.attachments) > 0 or bool(getattr(msg, "message_snapshots", None))
 
 @bot.listen("on_message")
 async def enforce_streams_channel_only(message):
@@ -1865,7 +1874,7 @@ async def enforce_streams_channel_only(message):
             return
         try:
             await message.channel.send(
-                f"{message.author.mention} **Stream link required** — post your Twitch, YouTube, or Kick link here (no text-only chat).",
+                f"{message.author.mention} **Stream link required** — post your Twitch, TikTok Live, YouTube, or Kick link here (no text-only chat).",
                 delete_after=6
             )
         except discord.HTTPException:
@@ -1924,7 +1933,7 @@ async def startup_auto_audit():
                 elif mode == "clips":
                     rule_ok = _is_clip_msg(msg)
                 elif mode == "streams":
-                    rule_ok = _is_stream_msg(msg)
+                    rule_ok = True
 
                 if not rule_ok:
                     try:

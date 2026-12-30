@@ -1751,10 +1751,104 @@ class LineupsCog(commands.Cog):
             bottom_embed.set_footer(text="Gold = Pending  •  Green = Checked In  •  Red = Sub Out")
         return top_content, bottom_embed
 
+    async def sync_scheduled_event(self, lineup_id: str, png_bytes: Optional[bytes] = None) -> None:
+        """Create or update a native top-of-sidebar Discord Scheduled Event tied to kickoff_ts."""
+        try:
+            data = self.lineups.get(lineup_id)
+            if not data or not data.get("messages"):
+                return
+            guild = self.bot.get_guild(int(data["guild_id"]))
+            if guild is None:
+                return
+
+            kickoff_ts = int(data.get("kickoff_ts") or 0)
+            now_ts = int(time.time())
+            if kickoff_ts <= 0:
+                return
+
+            mtype = str(data.get("match_type") or "Match").strip()
+            title = str(data.get("title") or "Nexus Royals FC").strip()
+            ev_name = title if title.lower().startswith(mtype.lower()) else f"{mtype} · {title}"
+            ev_name = ev_name[:100]
+
+            slots = data.get("slots") or {}
+            checked_in = sum(1 for s in slots.values() if s.get("status") == "in")
+            total_xi = len(slots)
+
+            jump_url = ""
+            loc_label = "Nexus Royals FC · Match Lobby"
+            for m in data.get("messages", []):
+                ch = guild.get_channel(int(m["channel_id"]))
+                if ch:
+                    loc_label = f"#{ch.name} · Nexus Royals FC"[:100]
+                    jump_url = f"https://discord.com/channels/{guild.id}/{ch.id}/{m['message_id']}"
+                    break
+
+            desc_lines = [
+                f"**{ev_name}**",
+                f"Formation: **{data.get('formation', '')}**  ·  Checked In: **{checked_in}/{total_xi}**",
+            ]
+            if jump_url:
+                desc_lines.extend(["", f"Team Sheet & Check-In: {jump_url}"])
+            description = "\n".join(desc_lines)[:950]
+
+            existing_ev = None
+            ev_id = data.get("scheduled_event_id")
+            if ev_id:
+                existing_ev = guild.get_scheduled_event(int(ev_id))
+                if existing_ev is None:
+                    try:
+                        existing_ev = await guild.fetch_scheduled_event(int(ev_id))
+                    except Exception:
+                        existing_ev = None
+
+            if existing_ev and existing_ev.status in (discord.EventStatus.scheduled, discord.EventStatus.active):
+                edit_kwargs = {
+                    "name": ev_name,
+                    "description": description,
+                    "location": loc_label,
+                }
+                if existing_ev.status == discord.EventStatus.scheduled and kickoff_ts > now_ts + 60:
+                    start_dt = datetime.fromtimestamp(kickoff_ts, tz=timezone.utc)
+                    edit_kwargs["start_time"] = start_dt
+                    edit_kwargs["end_time"] = start_dt + timedelta(hours=2)
+                await existing_ev.edit(**edit_kwargs)
+                return
+
+            # Only create a new event if kickoff is upcoming (or kicked off within the last 30 mins)
+            if kickoff_ts < now_ts - 1800:
+                return
+
+            start_dt = datetime.fromtimestamp(max(kickoff_ts, now_ts + 90), tz=timezone.utc)
+            end_dt = start_dt + timedelta(hours=2)
+            create_kwargs = {
+                "name": ev_name,
+                "description": description,
+                "start_time": start_dt,
+                "end_time": end_dt,
+                "entity_type": discord.EntityType.external,
+                "location": loc_label,
+                "privacy_level": discord.PrivacyLevel.guild_only,
+            }
+            if png_bytes:
+                create_kwargs["image"] = png_bytes
+
+            try:
+                ev = await guild.create_scheduled_event(**create_kwargs)
+            except discord.HTTPException:
+                create_kwargs.pop("image", None)
+                ev = await guild.create_scheduled_event(**create_kwargs)
+
+            data["scheduled_event_id"] = ev.id
+            self.save_data()
+        except Exception as e:
+            print(f"[Lineups] Scheduled event sync warning: {e}", flush=True)
+
     async def post_to_channels(self, lineup_id: str, channel_ids: List[int]) -> Tuple[List[int], List[int]]:
         data = self.lineups[lineup_id]
         existing_cids = {int(m["channel_id"]) for m in data.get("messages", [])}
         png_bytes = await self.render_lineup_png(lineup_id)
+        asyncio.create_task(self.sync_scheduled_event(lineup_id, png_bytes=png_bytes))
         top_content, bottom_embed = self.build_public_content_and_embed(data)
         locked = data.get("locked", False)
 
@@ -1787,6 +1881,7 @@ class LineupsCog(commands.Cog):
 
         if posted_now:
             self.save_data()
+            asyncio.create_task(self.sync_scheduled_event(lineup_id, png_bytes=png_bytes))
         return posted_now, skipped
 
     async def refresh_all_channel_messages(self, lineup_id: str) -> None:

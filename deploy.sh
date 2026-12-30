@@ -3,7 +3,8 @@ set -e
 
 KEY="/Users/kaukabkhan/Projects/ssh-keys/ssh-key-2026-12-29.key"
 SERVER="opc@147.5.190.10"
-REPO_TAR="https://github.com/khankaukabk/Nexus-Royals-FC/archive/refs/heads/main.tar.gz"
+COMMIT_SHA=$(git rev-parse HEAD)
+REPO_TAR="https://github.com/khankaukabk/Nexus-Royals-FC/archive/${COMMIT_SHA}.tar.gz"
 
 echo "1. Checking Python syntax..."
 python3 -m py_compile *.py

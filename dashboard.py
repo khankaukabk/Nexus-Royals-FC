@@ -1,6 +1,8 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+import json
+from pathlib import Path
+from typing import Dict, List, Optional, Set, Tuple
 
 import discord
 from discord import app_commands
@@ -15,6 +17,25 @@ from welcome import (
 )
 
 GOLD_COLOR = 0xD4AF37
+THREAD_LINKS_FILE = Path("thread_links.json")
+
+# Pre-wired private thread IDs -> role name keywords (matched case-insensitively on startup)
+DEFAULT_THREAD_ROLE_MAP: List[Tuple[int, List[str]]] = [
+    (1567359976362606694, ["dm", "cdm", "dms", "defensive mid", "defensive midfielder"]),
+    (1567358582846918778, ["cam", "cams", "attacking mid", "attacking midfielder"]),
+    (1567358004175577178, ["winger", "wingers", "wm", "wide mid", "lm", "rm"]),
+    (1565415703182311586, ["st", "sts", "striker", "strikers", "forward", "forwards"]),
+    (1560745755201773608, ["cb", "cbs", "center back", "centre back", "center-back", "defender", "defenders"]),
+    (1559712500167999498, ["gk", "gks", "goalkeeper", "goalkeepers"]),
+    (1579647530386329740, ["comp players 🔥", "comp players", "comp"]),
+]
+
+
+def _is_staff_or_admin(member: discord.Member) -> bool:
+    if member.guild_permissions.administrator or member.guild_permissions.manage_threads:
+        return True
+    rnames = {r.name.strip().lower() for r in member.roles}
+    return bool(rnames & {"admin", "management team", "manager", "thread-watcher"})
 
 
 async def purge_channel_messages(
@@ -274,12 +295,230 @@ class NRFCStaffDashboardView(discord.ui.View):
 class DashboardCog(commands.Cog):
     club_group = app_commands.Group(
         name="club",
-        description="Manage Nexus Royals FC staff alert roles and welcome/leave previews",
+        description="Manage Nexus Royals FC staff alerts, channel access, and role-to-thread auto-sync",
         default_permissions=discord.Permissions(manage_messages=True),
     )
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self.thread_links: dict = self._load_thread_links()
+
+    async def cog_load(self) -> None:
+        asyncio.create_task(self._startup_seed_and_reconcile())
+
+    def _load_thread_links(self) -> dict:
+        if THREAD_LINKS_FILE.exists():
+            try:
+                return json.loads(THREAD_LINKS_FILE.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        return {}
+
+    def _save_thread_links(self) -> None:
+        THREAD_LINKS_FILE.write_text(json.dumps(self.thread_links, indent=2), encoding="utf-8")
+
+    async def _get_thread(self, guild: discord.Guild, thread_id: int) -> Optional[discord.Thread]:
+        th = guild.get_thread(thread_id)
+        if th is None:
+            try:
+                ch = await self.bot.fetch_channel(thread_id)
+                if isinstance(ch, discord.Thread):
+                    th = ch
+            except Exception:
+                return None
+        return th
+
+    def _match_role(self, guild: discord.Guild, keywords: List[str]) -> Optional[discord.Role]:
+        import re
+        # 1. Exact case-insensitive match first
+        for kw in keywords:
+            for role in guild.roles:
+                if role.name.strip().lower() == kw:
+                    return role
+        # 2. Whole-token match (strips emojis/symbols so "ST" doesn't match unrelated words like "First")
+        for kw in keywords:
+            kw_tokens = [t for t in re.split(r"[^a-z0-9]+", kw.lower()) if t]
+            if not kw_tokens:
+                continue
+            for role in guild.roles:
+                r_tokens = [t for t in re.split(r"[^a-z0-9]+", role.name.lower()) if t]
+                if all(t in r_tokens for t in kw_tokens):
+                    return role
+        return None
+
+    async def reconcile_guild_threads(self, guild: discord.Guild) -> List[str]:
+        """Ensure every linked thread has all current role holders added and non-holders removed."""
+        if self.bot.intents.members and not guild.chunked:
+            try:
+                await guild.chunk(cache=True)
+            except Exception:
+                pass
+
+        gkey = str(guild.id)
+        links = self.thread_links.setdefault(gkey, [])
+        changed = False
+
+        # Ensure the 7 pre-wired threads are linked (updating nacl-fees -> Comp Players if needed)
+        nacl_tid = 1579647530386329740
+        comp_role = self._match_role(guild, ["comp players 🔥", "comp players", "comp"])
+        if comp_role:
+            old_nacl = [l for l in links if int(l["thread_id"]) == nacl_tid and int(l["role_id"]) != comp_role.id]
+            if old_nacl:
+                links[:] = [l for l in links if int(l["thread_id"]) != nacl_tid]
+                changed = True
+
+        for thread_id, keywords in DEFAULT_THREAD_ROLE_MAP:
+            th = await self._get_thread(guild, thread_id)
+            if th is None:
+                continue
+            role = self._match_role(guild, keywords)
+            if role is None:
+                continue
+            if not any(int(l["thread_id"]) == thread_id and int(l["role_id"]) == role.id for l in links):
+                links.append({"role_id": role.id, "thread_id": thread_id})
+                changed = True
+
+        if changed:
+            self._save_thread_links()
+
+        # Group allowed role IDs per thread
+        by_thread: Dict[int, List[discord.Role]] = {}
+        for link in links:
+            role = guild.get_role(int(link["role_id"]))
+            if role:
+                by_thread.setdefault(int(link["thread_id"]), []).append(role)
+
+        summary_lines: List[str] = []
+        for tid, roles in by_thread.items():
+            th = await self._get_thread(guild, tid)
+            if th is None:
+                summary_lines.append(f"• Thread `{tid}`: Not found / inaccessible")
+                continue
+
+            try:
+                if th.archived:
+                    await th.edit(archived=False)
+                if th.is_private() and th.invitable:
+                    await th.edit(invitable=False)
+            except discord.HTTPException:
+                pass
+
+            try:
+                await th.join()
+                current_tmembers = await th.fetch_members()
+                current_ids: Set[int] = {tm.id for tm in current_tmembers}
+            except discord.HTTPException:
+                current_ids = set()
+
+            allowed_members: Dict[int, discord.Member] = {}
+            for r in roles:
+                for m in r.members:
+                    if not m.bot:
+                        allowed_members[m.id] = m
+
+            added_cnt = 0
+            removed_cnt = 0
+
+            # Add / re-add missing role holders
+            for uid, member in allowed_members.items():
+                if uid not in current_ids:
+                    try:
+                        await th.add_user(member)
+                        added_cnt += 1
+                        await asyncio.sleep(0.25)
+                    except discord.HTTPException:
+                        pass
+
+            # Remove non-staff players inside private thread who no longer hold any linked role
+            if th.is_private() and current_ids:
+                for uid in current_ids:
+                    if uid in allowed_members:
+                        continue
+                    member = guild.get_member(uid)
+                    if member is None or member.bot or _is_staff_or_admin(member):
+                        continue
+                    try:
+                        await th.remove_user(member)
+                        removed_cnt += 1
+                        await asyncio.sleep(0.25)
+                    except discord.HTTPException:
+                        pass
+
+            role_mentions = ", ".join(r.mention for r in roles)
+            summary_lines.append(
+                f"• {th.mention} ← {role_mentions} (`{len(allowed_members)}` active · `+{added_cnt}` added · `-{removed_cnt}` removed)"
+            )
+
+        return summary_lines
+
+    async def _startup_seed_and_reconcile(self) -> None:
+        await self.bot.wait_until_ready()
+        await asyncio.sleep(4)
+        for guild in self.bot.guilds:
+            try:
+                report = await self.reconcile_guild_threads(guild)
+                print(f"[Threads] Reconciled {len(report)} linked thread(s) in {guild.name}", flush=True)
+            except Exception as e:
+                print(f"[Threads] Startup reconcile error in {guild.name}: {e}", flush=True)
+
+    @commands.Cog.listener()
+    async def on_member_update(self, before: discord.Member, after: discord.Member):
+        if after.bot or before.roles == after.roles:
+            return
+        guild_links = self.thread_links.get(str(after.guild.id), [])
+        if not guild_links:
+            return
+
+        before_ids = {r.id for r in before.roles}
+        after_ids = {r.id for r in after.roles}
+        added_ids = after_ids - before_ids
+        removed_ids = before_ids - after_ids
+
+        # Auto-add to linked private threads + announce inside thread
+        for link in guild_links:
+            rid = int(link["role_id"])
+            if rid in added_ids:
+                th = await self._get_thread(after.guild, int(link["thread_id"]))
+                role = after.guild.get_role(rid)
+                role_txt = role.mention if role else "the squad"
+                if th:
+                    try:
+                        if th.archived:
+                            await th.edit(archived=False)
+                        await th.add_user(after)
+                        await th.send(
+                            f"{after.mention} has been added to {role_txt}.",
+                            allowed_mentions=discord.AllowedMentions(users=True, roles=False),
+                        )
+                    except discord.HTTPException:
+                        pass
+
+        # Auto-remove from linked private threads + announce (mentions suppressed so they aren't re-added)
+        for link in guild_links:
+            rid = int(link["role_id"])
+            if rid in removed_ids:
+                tid = int(link["thread_id"])
+                still_allowed = any(
+                    int(l["thread_id"]) == tid and int(l["role_id"]) in after_ids
+                    for l in guild_links
+                )
+                if still_allowed:
+                    continue
+                th = await self._get_thread(after.guild, tid)
+                role = after.guild.get_role(rid)
+                role_txt = role.mention if role else "the squad"
+                if th:
+                    try:
+                        if th.archived:
+                            await th.edit(archived=False)
+                        if not _is_staff_or_admin(after):
+                            await th.remove_user(after)
+                        await th.send(
+                            f"{after.mention} has been removed from {role_txt}.",
+                            allowed_mentions=discord.AllowedMentions.none(),
+                        )
+                    except discord.HTTPException:
+                        pass
 
     @app_commands.command(name="nrfc", description="Open the Nexus Royals FC Master Staff Dashboard")
     @app_commands.default_permissions(manage_messages=True)
@@ -290,7 +529,7 @@ class DashboardCog(commands.Cog):
                 "**Lineups** — Create a sheet, edit the latest, or send reminders.\n"
                 "**Availability** — Check today's players, post the week (auto-DMs list), edit the DM list, remind missing, or preview.\n"
                 "**Club & Mod** — View status, staff roles, clear messages, or preview welcome & leave alerts.\n\n"
-                "*Direct commands: `/lineup` · `/availability` · `/club` · `/clear`*"
+                "*Direct commands: `/lineup` · `/availability` · `/club` · `/ticket` · `/clear`*"
             ),
             color=GOLD_COLOR,
         )
@@ -401,7 +640,6 @@ class DashboardCog(commands.Cog):
             ephemeral=True,
         )
 
-
     @club_group.command(name="access", description="Set role access for any channel (Allow, Read-Only, or Deny)")
     @app_commands.describe(
         channel="Channel to update",
@@ -434,6 +672,115 @@ class DashboardCog(commands.Cog):
         else:
             await channel.set_permissions(role, view_channel=False, send_messages=False)
             await interaction.response.send_message(f"**{role.name}** can **no longer see** {channel.mention}.", ephemeral=True)
+
+    @club_group.command(name="thread-link", description="Auto-sync a role with a private thread (adds & removes members automatically)")
+    @app_commands.describe(
+        role="Role to link (e.g. @ST, @CB, @Comp Players)",
+        thread="Private thread to link (optional if run inside the thread itself)",
+    )
+    async def club_thread_link(
+        self,
+        interaction: discord.Interaction,
+        role: discord.Role,
+        thread: Optional[discord.Thread] = None,
+    ):
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Administrator permission is required.", ephemeral=True)
+            return
+        target_thread = thread or (interaction.channel if isinstance(interaction.channel, discord.Thread) else None)
+        if not target_thread:
+            await interaction.response.send_message(
+                "Pick a thread from the `thread` option, or run this command directly inside the private thread.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        gkey = str(interaction.guild_id)
+        links = self.thread_links.setdefault(gkey, [])
+        exists = any(int(l["role_id"]) == role.id and int(l["thread_id"]) == target_thread.id for l in links)
+        if not exists:
+            links.append({"role_id": role.id, "thread_id": target_thread.id})
+            self._save_thread_links()
+
+        summary = await self.reconcile_guild_threads(interaction.guild)
+        await interaction.followup.send(
+            f"Linked {role.mention} to {target_thread.mention}.\n\n" + "\n".join(summary),
+            ephemeral=True,
+        )
+
+    @club_group.command(name="thread-unlink", description="Stop auto-syncing a role with a private thread")
+    @app_commands.describe(
+        role="Role to unlink",
+        thread="Private thread to unlink (optional if run inside the thread itself)",
+    )
+    async def club_thread_unlink(
+        self,
+        interaction: discord.Interaction,
+        role: discord.Role,
+        thread: Optional[discord.Thread] = None,
+    ):
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Administrator permission is required.", ephemeral=True)
+            return
+        target_thread = thread or (interaction.channel if isinstance(interaction.channel, discord.Thread) else None)
+        if not target_thread:
+            await interaction.response.send_message(
+                "Pick a thread from the `thread` option, or run this command directly inside the private thread.",
+                ephemeral=True,
+            )
+            return
+
+        gkey = str(interaction.guild_id)
+        links = self.thread_links.get(gkey, [])
+        new_links = [l for l in links if not (int(l["role_id"]) == role.id and int(l["thread_id"]) == target_thread.id)]
+        if len(new_links) == len(links):
+            await interaction.response.send_message(
+                f"{role.mention} is not linked to {target_thread.mention}.",
+                ephemeral=True,
+            )
+            return
+
+        self.thread_links[gkey] = new_links
+        self._save_thread_links()
+        await interaction.response.send_message(
+            f"Unlinked {role.mention} from {target_thread.mention}.",
+            ephemeral=True,
+        )
+
+    @club_group.command(name="thread-sync", description="Re-check all linked private threads, re-add missing role holders & remove non-holders")
+    async def club_thread_sync(self, interaction: discord.Interaction):
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Administrator permission is required.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        summary = await self.reconcile_guild_threads(interaction.guild)
+        if not summary:
+            await interaction.followup.send("No role-to-thread links found to sync.", ephemeral=True)
+            return
+        embed = discord.Embed(
+            title="Private Thread Role Sync Complete",
+            description="\n".join(summary),
+            color=GOLD_COLOR,
+        )
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @club_group.command(name="thread-list", description="View all active role-to-thread auto-sync links")
+    async def club_thread_list(self, interaction: discord.Interaction):
+        links = self.thread_links.get(str(interaction.guild_id), [])
+        if not links:
+            await interaction.response.send_message(
+                "No role-to-thread links configured yet. Run `/club thread-sync` or `/club thread-link`.",
+                ephemeral=True,
+            )
+            return
+        lines = [f"• <@&{l['role_id']}> → <#{l['thread_id']}>" for l in links]
+        embed = discord.Embed(
+            title="Role-to-Thread Auto-Sync Links",
+            description="\n".join(lines),
+            color=GOLD_COLOR,
+        )
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
 async def setup(bot: commands.Bot):

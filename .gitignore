@@ -1,9 +1,8 @@
 .env
+*.json
+*.key
+*.pub
+.fonts/
 __pycache__/
 *.pyc
 .DS_Store
-tickets_data.json
-lineups_data.json
-.fonts/
-lineups_staff.json
-availability_data.json

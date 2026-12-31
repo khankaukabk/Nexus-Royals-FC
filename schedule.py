@@ -17,6 +17,15 @@ DEFAULT_SCHEDULE_CHANNEL_ID = 1546299359287836762      # 🗓️│match-schedul
 DEFAULT_AVAILABILITY_CHANNEL_ID = 1542646321817587852  # ⏱️│weekly-availability
 
 DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+DAY_ABBR = {
+    "Monday": "MON",
+    "Tuesday": "TUE",
+    "Wednesday": "WED",
+    "Thursday": "THU",
+    "Friday": "FRI",
+    "Saturday": "SAT",
+    "Sunday": "SUN",
+}
 
 
 def _parse_est_timestamp(date_str: str, time_str: str) -> Optional[int]:
@@ -41,15 +50,15 @@ def _default_guild_schedule() -> dict:
         "availability_channel_id": DEFAULT_AVAILABILITY_CHANNEL_ID,
         "last_message_id": None,
         "week_label": "DEC 28 – JAN 3",
-        "status_note": "Sunday NAPC opponents pending.",
-        "offday_note": "On off days, we’ll be running division grind — stay active!",
+        "status_note": "Sunday NAPC opponents pending",
+        "offday_note": "Division grind on off days — stay active!",
         "completed_leagues": [
             {"name": "NAL League", "badge": "🏆", "result": "CHAMPIONS"},
             {"name": "DPL League", "badge": "🥈", "result": "FINALISTS"},
         ],
         "active_leagues": [
-            {"name": "PCA", "summary": "3 of 3 Scheduled (Sat)", "prize": "$500 Prize", "standing": "#5"},
-            {"name": "NAPC", "summary": "3 Games TBD (Sun)", "prize": "$350 Prize", "standing": "#6"},
+            {"name": "PCA", "summary": "3 of 3 Scheduled (Sat)", "prize": "$500", "standing": "#5"},
+            {"name": "NAPC", "summary": "3 Games TBD (Sun)", "prize": "$350", "standing": "#6"},
         ],
         "days": {
             "Saturday": {
@@ -86,9 +95,9 @@ def _default_guild_schedule() -> dict:
                 "date_label": "JAN 3",
                 "league": "NAPC",
                 "matches": [],
-                "tbd_time_label": "3 Games starting at 8:00 PM EST",
+                "tbd_time_label": "8:00 PM EST",
                 "tbd_timestamp": 1799024400,
-                "tbd_text": "TBD — schedule will update in-place once fixtures drop.",
+                "tbd_text": "3 Games — Opponents TBD",
             },
         },
     }
@@ -132,49 +141,55 @@ class ScheduleCog(commands.Cog):
 
     def build_schedule_embed(self, cfg: dict) -> discord.Embed:
         now_est = datetime.now(EST_TZ)
-        updated_str = now_est.strftime("%A, %b %d").replace(" 0", " ")
+        updated_str = now_est.strftime("%a, %b %d").replace(" 0", " ")
         avail_cid = cfg.get("availability_channel_id", DEFAULT_AVAILABILITY_CHANNEL_ID)
         status_note = cfg.get("status_note", "").strip()
-        header_meta = f"*Last Updated: {updated_str}" + (f" — {status_note}*" if status_note else "*")
         offday = cfg.get("offday_note", "").strip()
 
-        desc = (
-            f"{header_meta}\n"
-            f"Update your availability in <#{avail_cid}> as early as possible."
-            + (f" {offday}" if offday else "")
-            + "\n\u200b"
-        )
+        meta_line = f"-# Updated {updated_str}" + (f" • {status_note}" if status_note else "")
+        desc_lines = [
+            meta_line,
+            "",
+            f"Log availability in <#{avail_cid}> early.",
+        ]
+        if offday:
+            desc_lines.append(f"-# {offday}")
+        desc_lines.append("\u200b")
 
         embed = discord.Embed(
-            title=f"📅 WEEKLY MATCH CALENDAR ({cfg.get('week_label', 'THIS WEEK').upper()})",
-            description=desc,
+            title=f"📅 WEEKLY SCHEDULE • {cfg.get('week_label', 'THIS WEEK').upper()}",
+            description="\n".join(desc_lines),
             color=GOLD_COLOR,
         )
-        embed.set_author(name="NEXUS ROYALS FC • MATCHDAY OPERATIONS")
+        embed.set_author(name="NEXUS ROYALS FC • MATCHDAY OPS")
 
         fields: List[tuple] = []
 
-        # 1. Completed Seasons
+        # 1. Completed Seasons (1 crisp line each)
         completed = cfg.get("completed_leagues") or []
         if completed:
             c_lines = [
-                f"{c.get('badge', '🏆')} **{c['name']}** — **{c['result']}** *(Season Completed)*"
+                f"{c.get('badge', '🏆')} **{c['name']}** — **{c['result']}**"
                 for c in completed
             ]
             fields.append(("▸ COMPLETED SEASONS", "\n".join(c_lines)))
 
-        # 2. Active This Week
+        # 2. Active This Week (stacked 2-line mini-cards, zero pipe wrapping)
         active = cfg.get("active_leagues") or []
         if active:
-            a_lines = []
+            a_blocks = []
             for lg in active:
-                parts = [f"• **{lg['name']}:** {lg.get('summary', 'Scheduled')}"]
-                if lg.get("prize"):
-                    parts.append(f"💰 **{lg['prize']}**")
+                top_parts = [f"**{lg['name']}**"]
                 if lg.get("standing"):
-                    parts.append(f"📊 **{lg['standing']}**")
-                a_lines.append(" | ".join(parts))
-            fields.append(("▸ ACTIVE THIS WEEK", "\n".join(a_lines)))
+                    top_parts.append(f"Standing **{lg['standing']}**")
+                if lg.get("prize"):
+                    prize_clean = lg["prize"].replace(" Prize", "").strip()
+                    top_parts.append(f"💰 **{prize_clean}**")
+                block = " • ".join(top_parts)
+                if lg.get("summary"):
+                    block += f"\n-# {lg['summary']}"
+                a_blocks.append(block)
+            fields.append(("▸ ACTIVE THIS WEEK", "\n\n".join(a_blocks)))
 
         # 3. Matchdays (Mon -> Sun)
         days_map: Dict[str, dict] = cfg.get("days") or {}
@@ -189,52 +204,57 @@ class ScheduleCog(commands.Cog):
 
             lg_name = d.get("league") or "Matchday"
             lg_meta = self._find_active_league(cfg, lg_name)
-            header_parts = [f"🏆 **{lg_name} League**"]
+            sub_parts = []
             if lg_meta:
-                if lg_meta.get("prize"):
-                    header_parts.append(f"💰 **{lg_meta['prize']}**")
                 if lg_meta.get("standing"):
-                    header_parts.append(f"📊 **Standing: {lg_meta['standing']}**")
+                    sub_parts.append(f"Standing {lg_meta['standing']}")
+                if lg_meta.get("prize"):
+                    p_txt = lg_meta["prize"]
+                    sub_parts.append(p_txt if "prize" in p_txt.lower() else f"{p_txt} Prize")
 
-            body_lines = [" | ".join(header_parts), ""]
+            body_blocks: List[str] = []
+            if sub_parts:
+                body_blocks.append(f"-# {' • '.join(sub_parts)}")
 
             if matches:
-                blocks = []
                 for m in sorted(matches, key=lambda x: int(x.get("timestamp") or 0)):
                     ts = m.get("timestamp")
                     t_label = m.get("time_label") or "TBD"
                     time_line = (
-                        f"> ⚽ **{t_label}** | <t:{ts}:t> Local (<t:{ts}:R>)"
+                        f"⚽ **{t_label}** • <t:{ts}:t> (<t:{ts}:R>)"
                         if ts
-                        else f"> ⚽ **{t_label}**"
+                        else f"⚽ **{t_label}**"
                     )
                     ha = (m.get("home_away") or "Home").strip().lower()
                     opp = m.get("opponent") or "TBD"
                     if ha == "away":
-                        fixture = f"{opp} vs **Nexus Royals FC** *(Away)*"
+                        fixture = f"> {opp} vs **Nexus Royals FC** *(A)*"
                     elif ha == "home":
-                        fixture = f"**Nexus Royals FC** vs {opp} *(Home)*"
+                        fixture = f"> **Nexus Royals FC** vs {opp} *(H)*"
                     else:
-                        fixture = f"**Nexus Royals FC** vs {opp}"
+                        fixture = f"> **Nexus Royals FC** vs {opp}"
                     note = (m.get("note") or "").strip()
                     if note:
-                        fixture += f" — *{note}*"
-                    blocks.append(f"{time_line}\n> {fixture}")
-                body_lines.append("\n>\n".join(blocks))
+                        fixture += f"\n-# {note}"
+                    body_blocks.append(f"{time_line}\n{fixture}")
             elif tbd_text:
                 tbd_ts = d.get("tbd_timestamp")
                 tbd_tlabel = (d.get("tbd_time_label") or "Kickoff TBD").strip()
-                if tbd_ts:
-                    body_lines.append(f"> ⏳ **{tbd_tlabel}** | <t:{tbd_ts}:t> Local (<t:{tbd_ts}:R>)")
-                else:
-                    body_lines.append(f"> ⏳ **{tbd_tlabel}**")
-                body_lines.append(f"> **Opponents:** {tbd_text}")
+                time_line = (
+                    f"⏳ **{tbd_tlabel}** • <t:{tbd_ts}:t> (<t:{tbd_ts}:R>)"
+                    if tbd_ts
+                    else f"⏳ **{tbd_tlabel}**"
+                )
+                body_blocks.append(
+                    f"{time_line}\n> **{tbd_text}**\n-# Updates in-place once fixtures drop."
+                )
 
+            day_short = DAY_ABBR.get(day_name, day_name[:3].upper())
             date_suffix = f", {d['date_label'].upper()}" if d.get("date_label") else ""
-            field_title = f"🗓️ {day_name.upper()}{date_suffix} — {lg_name.upper()} LEAGUE"
-            fields.append((field_title, "\n".join(body_lines)))
+            field_title = f"🗓️ {day_short}{date_suffix} • {lg_name.upper()}"
+            fields.append((field_title, "\n\n".join(body_blocks)))
 
-        # Clean mobile spacing between all fields except the last
+        # Clean mobile spacing between all sections except the last
         for idx, (fname, fval) in enumerate(fields):
             if idx < len(fields) - 1:
                 val = fval[:1020] + "\n\u200b"
@@ -242,7 +262,7 @@ class ScheduleCog(commands.Cog):
                 val = fval[:1024]
             embed.add_field(name=fname, value=val, inline=False)
 
-        embed.set_footer(text=f"👑 Advantage Royals! • Week of {cfg.get('week_label', 'This Week')}")
+        embed.set_footer(text=f"👑 Advantage Royals! • {cfg.get('week_label', 'This Week')}")
         return embed
 
     # ==========================================================================
@@ -306,7 +326,7 @@ class ScheduleCog(commands.Cog):
     @schedule_group.command(name="week", description="Set the week date range & status note (optionally reset matches for a new week)")
     @app_commands.describe(
         week_label="e.g. Jan 4 – Jan 10",
-        status_note="Short status line (e.g. 'Sunday NAPC opponents pending.' or 'Schedule locked!')",
+        status_note="Short status line (e.g. 'Sunday NAPC opponents pending' or 'Schedule locked')",
         reset_days="Clear all previous week's matchdays to start fresh? (default: False)",
     )
     async def schedule_week(
@@ -335,7 +355,7 @@ class ScheduleCog(commands.Cog):
         section="Active This Week, Completed Seasons, or Remove",
         name="League name (e.g. PCA, NAPC, NAL League, DPL League)",
         standing_or_result="Standing (e.g. #5) for Active, or finish (e.g. CHAMPIONS / FINALISTS) for Completed",
-        prize="Prize pool text for Active leagues (e.g. $500 Prize)",
+        prize="Prize pool for Active leagues (e.g. $500)",
         summary="Weekly summary for Active leagues (e.g. 3 of 3 Scheduled (Sat))",
         badge="Emoji badge for Completed Seasons (default 🏆)",
     )
@@ -378,7 +398,7 @@ class ScheduleCog(commands.Cog):
                 lst.append(
                     {
                         "name": lname,
-                        "badge": (badge or "��").strip(),
+                        "badge": (badge or "🏆").strip(),
                         "result": (standing_or_result or "COMPLETED").strip(),
                     }
                 )
@@ -479,8 +499,8 @@ class ScheduleCog(commands.Cog):
         league="League name (e.g. NAPC)",
         date_est="Match date in YYYY-MM-DD (e.g. 2027-01-03)",
         start_time_est="Start time in EST (e.g. 8:00 PM)",
-        label="Headline (e.g. '3 Games starting at 8:00 PM EST')",
-        details="Details line (e.g. 'TBD — schedule will update in-place once fixtures drop.')",
+        label="Start time label (e.g. '8:00 PM EST')",
+        details="Details line (e.g. '3 Games — Opponents TBD')",
     )
     @app_commands.choices(day=[app_commands.Choice(name=d, value=d) for d in DAY_ORDER])
     async def schedule_set_tbd(
@@ -490,8 +510,8 @@ class ScheduleCog(commands.Cog):
         league: str,
         date_est: str,
         start_time_est: str,
-        label: str,
-        details: str = "TBD — schedule will update in-place once fixtures drop.",
+        label: str = "8:00 PM EST",
+        details: str = "3 Games — Opponents TBD",
     ):
         ts = _parse_est_timestamp(date_est, start_time_est)
         date_label = ""

@@ -65,19 +65,26 @@ def build_poll_embed(
 
     status_tag = "CLOSED" if closed else ("PREVIEW" if is_preview else "OPEN")
     mode_tag = "MULTIPLE CHOICE" if multi else "SINGLE CHOICE"
-
     question = poll.get("question", "Club Ballot")
-    lines: List[str] = [
-        "\u200b",
+
+    header_lines: List[str] = [
         f"## {question}",
-        "",
-        "> **All votes are anonymous and protected.**",
-        f"`{status_tag}`  ·  `{mode_tag}`",
     ]
     if note:
-        lines.append(f"*{note}*")
-    lines.append("━━━━━━━━━━━━━━━━━━━━")
+        header_lines.append(f"*{note}*")
+    header_lines.extend([
+        "",
+        "> **All votes are anonymous and protected.**",
+        "",
+        f"`{status_tag}`  ·  `{mode_tag}`",
+    ])
 
+    embed = discord.Embed(
+        description="\n".join(header_lines),
+        color=CHARCOAL if closed else ROYAL_GOLD,
+    )
+
+    option_blocks: List[str] = []
     for idx, opt in enumerate(options):
         c = counts[idx]
         pct = round((c / total_votes) * 100) if total_votes > 0 else 0
@@ -86,17 +93,16 @@ def build_poll_embed(
         lead_tag = ""
         if total_votes > 0 and c == max_count:
             lead_tag = "  `RESULT`" if closed else "  `LEADING`"
-        lines.append(f"`{idx + 1:02d}`  **{opt}**{lead_tag}")
-        lines.append(f"`{bar}`  `{pct:>3}%` · {c} {v_word}")
-        lines.append("")
+        option_blocks.append(f"`{idx + 1:02d}`  **{opt}**{lead_tag}\n`{bar}`  `{pct:>3}%` · {c} {v_word}")
 
-    desc = "\n".join(lines).strip()
-    if len(desc) > 4000:
-        desc = desc[:3980].rstrip() + "\n…*(truncated)*"
+    options_text = "\n\n".join(option_blocks).strip() or "*No options configured*"
+    if len(options_text) > 1020:
+        options_text = options_text[:1000].rstrip() + "\n…*(truncated)*"
 
-    embed = discord.Embed(
-        description=desc,
-        color=CHARCOAL if closed else ROYAL_GOLD,
+    embed.add_field(
+        name="\u200b\nBALLOT OPTIONS",
+        value=options_text,
+        inline=False,
     )
 
     if guild and guild.icon:

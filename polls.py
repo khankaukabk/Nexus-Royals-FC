@@ -66,7 +66,11 @@ def build_poll_embed(
     status_tag = "CLOSED" if closed else ("PREVIEW" if is_preview else "OPEN")
     mode_tag = "MULTIPLE CHOICE" if multi else "SINGLE CHOICE"
 
+    question = poll.get("question", "Club Ballot")
     lines: List[str] = [
+        "\u200b",
+        f"## {question}",
+        "",
         "> **All votes are anonymous and protected.**",
         f"`{status_tag}`  ·  `{mode_tag}`",
     ]
@@ -91,7 +95,6 @@ def build_poll_embed(
         desc = desc[:3980].rstrip() + "\n…*(truncated)*"
 
     embed = discord.Embed(
-        title=poll.get("question", "Club Ballot"),
         description=desc,
         color=CHARCOAL if closed else ROYAL_GOLD,
     )

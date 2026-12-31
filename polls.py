@@ -10,30 +10,29 @@ from discord import app_commands
 from discord.ext import commands
 
 POLLS_FILE = Path("polls_data.json")
-GOLD_COLOR = 0xD4AF37
-CLOSED_COLOR = 0x6C757D
+ROYAL_GOLD = 0xC9A227
+CHARCOAL = 0x2B2D31
 DEFAULT_STICKY_THRESHOLD = 6
 STICKY_COOLDOWN_SECONDS = 30
-NUM_EMOJIS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
 
 
 def _is_admin(user: discord.abc.User) -> bool:
     if not isinstance(user, discord.Member):
         return False
     perms = user.guild_permissions
-    return perms.administrator or perms.manage_guild or perms.manage_messages
+    return perms.administrator or perms.manage_guild
 
 
-def _progress_bar(count: int, total: int, width: int = 12) -> str:
+def _sleek_bar(count: int, total: int, width: int = 14) -> str:
     if total <= 0:
-        return "░" * width
+        return "─" * width
     filled = round((count / total) * width)
     filled = max(0, min(width, filled))
-    return ("█" * filled) + ("░" * (width - filled))
+    return ("━" * filled) + ("─" * (width - filled))
 
 
 def _short_btn_label(idx: int, text: str, max_len: int = 38) -> str:
-    prefix = f"{idx + 1} · "
+    prefix = f"{idx + 1:02d} · "
     clean = " ".join(text.split())
     avail = max_len - len(prefix)
     if len(clean) > avail:
@@ -49,13 +48,12 @@ def build_poll_embed(
     options: List[str] = poll.get("options", [])
     votes: Dict[str, List[int]] = poll.get("votes", {})
     closed: bool = bool(poll.get("closed", False))
-    sticky: bool = bool(poll.get("sticky", False))
     multi: bool = bool(poll.get("multi", False))
     note: str = (poll.get("note") or "").strip()
 
     counts = [0] * len(options)
     unique_voters = 0
-    for uid, picks in votes.items():
+    for _, picks in votes.items():
         valid = [i for i in picks if 0 <= i < len(options)]
         if valid:
             unique_voters += 1
@@ -64,54 +62,47 @@ def build_poll_embed(
 
     total_votes = sum(counts)
 
-    badges: List[str] = [
-        "🔴 Closed" if closed else "🟢 Live",
-        "🔒 Anonymous",
-        "☑️ Multi-Vote" if multi else "1️⃣ Single Vote",
-    ]
-    if sticky and not closed:
-        badges.append("📌 Sticky")
-    if is_preview:
-        badges.append("👀 Preview")
+    status_tag = "CLOSED" if closed else ("PREVIEW" if is_preview else "OPEN")
+    mode_tag = "MULTIPLE CHOICE" if multi else "SINGLE CHOICE"
 
-    lines: List[str] = [" • ".join(badges)]
+    lines: List[str] = [
+        f"`{status_tag}`  ·  `CONFIDENTIAL BALLOT`  ·  `{mode_tag}`",
+    ]
     if note:
         lines.append(f"*{note}*")
-    lines.append("────────────────")
+    lines.append("━━━━━━━━━━━━━━━━━━━━")
 
     for idx, opt in enumerate(options):
         c = counts[idx]
         pct = round((c / total_votes) * 100) if total_votes > 0 else 0
-        bar = _progress_bar(c, total_votes, width=12)
-        num_icon = NUM_EMOJIS[idx] if idx < len(NUM_EMOJIS) else f"`{idx + 1}.`"
+        bar = _sleek_bar(c, total_votes, width=14)
         v_word = "vote" if c == 1 else "votes"
-        lines.append(f"{num_icon} **{opt}**")
-        lines.append(f"`{bar}` **{pct}%** · {c} {v_word}")
+        lines.append(f"`{idx + 1:02d}`  **{opt}**")
+        lines.append(f"`{bar}`  **{pct}%** · {c} {v_word}")
         lines.append("")
 
     desc = "\n".join(lines).strip()
     if len(desc) > 4000:
         desc = desc[:3980].rstrip() + "\n…*(truncated)*"
 
-    title_prefix = "📊 " if not closed else "🏁 "
     embed = discord.Embed(
-        title=f"{title_prefix}{poll.get('question', 'Club Poll')}",
+        title=poll.get("question", "Club Ballot"),
         description=desc,
-        color=CLOSED_COLOR if closed else GOLD_COLOR,
+        color=CHARCOAL if closed else ROYAL_GOLD,
     )
 
     if guild and guild.icon:
-        embed.set_author(name="NEXUS ROYALS FC", icon_url=guild.icon.url)
+        embed.set_author(name="NEXUS ROYALS FC  —  CLUB BALLOT", icon_url=guild.icon.url)
     else:
-        embed.set_author(name="NEXUS ROYALS FC")
+        embed.set_author(name="NEXUS ROYALS FC  —  CLUB BALLOT")
 
-    voter_lbl = f"{unique_voters} voter" if unique_voters == 1 else f"{unique_voters} voters"
+    voter_lbl = f"{unique_voters} response" if unique_voters == 1 else f"{unique_voters} responses"
     if closed:
-        footer_text = f"Poll Ended  •  {voter_lbl} ({total_votes} total)  •  Voters hidden (Admin-only)"
+        footer_text = f"Ballot closed  •  {voter_lbl}  •  Voter identities protected"
     elif is_preview:
-        footer_text = f"Preview Mode  •  {voter_lbl}  •  Tap buttons below to test"
+        footer_text = f"Private preview  •  {voter_lbl}  •  Tap any option to test"
     else:
-        footer_text = f"{voter_lbl}  •  Tap a button to vote  •  Voters hidden (Admin-only)"
+        footer_text = f"{voter_lbl}  •  Your vote is confidential and never shown publicly"
     embed.set_footer(text=footer_text)
     return embed
 
@@ -135,15 +126,17 @@ def build_voters_embed(poll: dict, guild: Optional[discord.Guild] = None) -> dis
         for i in valid:
             by_opt[i].append(label)
 
-    lines: List[str] = [f"**Total Unique Voters:** `{unique_voters}`", "────────────────"]
+    lines: List[str] = [
+        f"`CONFIDENTIAL AUDIT`  ·  **{unique_voters}** total responses",
+        "━━━━━━━━━━━━━━━━━━━━",
+    ]
     for idx, opt in enumerate(options):
-        num_icon = NUM_EMOJIS[idx] if idx < len(NUM_EMOJIS) else f"`{idx + 1}.`"
         voters_list = by_opt[idx]
-        lines.append(f"{num_icon} **{opt}** (`{len(voters_list)}`)")
+        lines.append(f"`{idx + 1:02d}`  **{opt}** — `{len(voters_list)}`")
         if voters_list:
             lines.append(", ".join(voters_list))
         else:
-            lines.append("*No votes yet*")
+            lines.append("*No responses*")
         lines.append("")
 
     desc = "\n".join(lines).strip()
@@ -151,39 +144,39 @@ def build_voters_embed(poll: dict, guild: Optional[discord.Guild] = None) -> dis
         desc = desc[:3980].rstrip() + "\n…*(truncated)*"
 
     embed = discord.Embed(
-        title=f"👁️ Admin Voter Breakdown — {poll.get('question', 'Poll')[:180]}",
+        title=f"Management Audit — {poll.get('question', 'Ballot')[:180]}",
         description=desc,
-        color=GOLD_COLOR,
+        color=ROYAL_GOLD,
     )
-    embed.set_footer(text="Only visible to you (Admin-only)")
+    embed.set_footer(text="Visible only to you  •  Keep player responses confidential")
     return embed
 
 
-class PollDraftModal(discord.ui.Modal, title="Create New Poll"):
+class PollDraftModal(discord.ui.Modal, title="New Club Ballot"):
     question_input = discord.ui.TextInput(
-        label="Poll Question",
-        placeholder="e.g., Best night for NACL Pro practice?",
+        label="Question",
+        placeholder="e.g., Preferred Matchday Warmup Time?",
         style=discord.TextStyle.short,
         required=True,
         max_length=200,
     )
     options_input = discord.ui.TextInput(
         label="Options (one per line, 2 to 10)",
-        placeholder="Monday 9 PM EST\nWednesday 9 PM EST\nFriday 9 PM EST",
+        placeholder="7:30 PM EST (30m warmup)\n7:45 PM EST (15m warmup)\n8:00 PM EST (Kickoff only)",
         style=discord.TextStyle.paragraph,
         required=True,
         max_length=900,
     )
     note_input = discord.ui.TextInput(
-        label="Details / Note (optional)",
-        placeholder="e.g., Vote before Sunday 8 PM EST",
+        label="Subheading / Note (optional)",
+        placeholder="e.g., Responses are confidential. Closes Sunday 8 PM EST.",
         style=discord.TextStyle.short,
         required=False,
         max_length=240,
     )
     sticky_input = discord.ui.TextInput(
-        label="Sticky Bump (messages, 0 = off)",
-        placeholder="6 (reposts silently at bottom every 6 chat messages)",
+        label="Sticky Repost (messages, 0 = off)",
+        placeholder="6 (silently moves ballot to bottom every 6 chat messages)",
         style=discord.TextStyle.short,
         required=False,
         max_length=3,
@@ -200,7 +193,7 @@ class PollDraftModal(discord.ui.Modal, title="Create New Poll"):
         self.channel_id = channel_id
         self.existing_draft = existing_draft
         if existing_draft:
-            self.title = "Edit Poll Draft"
+            self.title = "Edit Ballot Draft"
             self.question_input.default = existing_draft.get("question", "")
             self.options_input.default = "\n".join(existing_draft.get("options", []))
             self.note_input.default = existing_draft.get("note", "")
@@ -214,17 +207,14 @@ class PollDraftModal(discord.ui.Modal, title="Create New Poll"):
         raw_opts = [line.strip() for line in self.options_input.value.splitlines() if line.strip()]
         if len(raw_opts) < 2 or len(raw_opts) > 10:
             await interaction.response.send_message(
-                "Please enter between **2 and 10 options** (one per line).",
+                "Please provide between **2 and 10 options** (one per line).",
                 ephemeral=True,
             )
             return
 
         note = " ".join((self.note_input.value or "").split()).strip()
         raw_thresh = (self.sticky_input.value or "").strip()
-        if raw_thresh.isdigit():
-            thresh = int(raw_thresh)
-        else:
-            thresh = DEFAULT_STICKY_THRESHOLD
+        thresh = int(raw_thresh) if raw_thresh.isdigit() else DEFAULT_STICKY_THRESHOLD
 
         sticky_on = thresh > 0
         draft = {
@@ -239,7 +229,7 @@ class PollDraftModal(discord.ui.Modal, title="Create New Poll"):
         }
         view = PollDraftPreviewView(self.cog, self.channel_id, draft)
         embed = build_poll_embed(draft, interaction.guild, is_preview=True)
-        msg = "Private preview — adjust settings or tap **Publish Poll** to post it live:"
+        msg = "Private draft preview — review layout and tap **Publish** when ready:"
         if self.existing_draft:
             await interaction.response.edit_message(content=msg, embed=embed, view=view)
         else:
@@ -257,19 +247,18 @@ class PollDraftPreviewView(discord.ui.View):
     def _build_items(self) -> None:
         self.clear_items()
 
-        btn_pub = discord.ui.Button(label="Publish Poll", emoji="🚀", style=discord.ButtonStyle.success, row=0)
+        btn_pub = discord.ui.Button(label="Publish", style=discord.ButtonStyle.success, row=0)
         btn_pub.callback = self._on_publish
         self.add_item(btn_pub)
 
-        btn_edit = discord.ui.Button(label="Edit Draft", emoji="✏️", style=discord.ButtonStyle.secondary, row=0)
+        btn_edit = discord.ui.Button(label="Edit Draft", style=discord.ButtonStyle.secondary, row=0)
         btn_edit.callback = self._on_edit
         self.add_item(btn_edit)
 
         sticky_on = bool(self.draft.get("sticky", False))
         btn_sticky = discord.ui.Button(
             label=f"Sticky: {'ON' if sticky_on else 'OFF'}",
-            emoji="📌",
-            style=discord.ButtonStyle.primary if sticky_on else discord.ButtonStyle.secondary,
+            style=discord.ButtonStyle.secondary,
             row=0,
         )
         btn_sticky.callback = self._on_toggle_sticky
@@ -277,15 +266,14 @@ class PollDraftPreviewView(discord.ui.View):
 
         multi_on = bool(self.draft.get("multi", False))
         btn_multi = discord.ui.Button(
-            label=f"Multi-Vote: {'ON' if multi_on else 'OFF'}",
-            emoji="☑️",
-            style=discord.ButtonStyle.primary if multi_on else discord.ButtonStyle.secondary,
+            label=f"Multi-Choice: {'ON' if multi_on else 'OFF'}",
+            style=discord.ButtonStyle.secondary,
             row=1,
         )
         btn_multi.callback = self._on_toggle_multi
         self.add_item(btn_multi)
 
-        btn_cancel = discord.ui.Button(label="Cancel", style=discord.ButtonStyle.danger, row=1)
+        btn_cancel = discord.ui.Button(label="Discard", style=discord.ButtonStyle.danger, row=1)
         btn_cancel.callback = self._on_cancel
         self.add_item(btn_cancel)
 
@@ -324,7 +312,7 @@ class PollDraftPreviewView(discord.ui.View):
         self.cog.msg_counts[poll_id] = 0
 
         await interaction.edit_original_response(
-            content=f"Published poll `{poll_id}` in {channel.mention}!",
+            content=f"Published ballot `{poll_id}` in {channel.mention}.",
             embed=None,
             view=None,
         )
@@ -345,12 +333,12 @@ class PollDraftPreviewView(discord.ui.View):
         await interaction.response.edit_message(embed=embed, view=self)
 
     async def _on_cancel(self, interaction: discord.Interaction):
-        await interaction.response.edit_message(content="Poll draft cancelled.", embed=None, view=None)
+        await interaction.response.edit_message(content="Ballot draft discarded.", embed=None, view=None)
 
 
-class PollEditModal(discord.ui.Modal, title="Edit Live Poll"):
+class PollEditModal(discord.ui.Modal, title="Edit Live Ballot"):
     question_input = discord.ui.TextInput(
-        label="Poll Question",
+        label="Question",
         style=discord.TextStyle.short,
         required=True,
         max_length=200,
@@ -362,23 +350,19 @@ class PollEditModal(discord.ui.Modal, title="Edit Live Poll"):
         max_length=900,
     )
     note_input = discord.ui.TextInput(
-        label="Details / Note (optional)",
+        label="Subheading / Note (optional)",
         style=discord.TextStyle.short,
         required=False,
         max_length=240,
     )
     sticky_input = discord.ui.TextInput(
-        label="Sticky Bump (messages, 0 = off)",
+        label="Sticky Repost (messages, 0 = off)",
         style=discord.TextStyle.short,
         required=False,
         max_length=3,
     )
 
-    def __init__(
-        self,
-        poll: dict,
-        on_save_cb,
-    ):
+    def __init__(self, poll: dict, on_save_cb):
         super().__init__()
         self.poll = poll
         self.on_save_cb = on_save_cb
@@ -393,7 +377,7 @@ class PollEditModal(discord.ui.Modal, title="Edit Live Poll"):
         raw_opts = [line.strip() for line in self.options_input.value.splitlines() if line.strip()]
         if len(raw_opts) < 2 or len(raw_opts) > 10:
             await interaction.response.send_message(
-                "Please enter between **2 and 10 options** (one per line).",
+                "Please provide between **2 and 10 options** (one per line).",
                 ephemeral=True,
             )
             return
@@ -420,6 +404,99 @@ class PollEditModal(discord.ui.Modal, title="Edit Live Poll"):
         await self.on_save_cb(interaction)
 
 
+class PollStaffPanelView(discord.ui.View):
+    def __init__(self, cog: "PollsCog", poll_id: str, guild: Optional[discord.Guild]):
+        super().__init__(timeout=300)
+        self.cog = cog
+        self.poll_id = poll_id
+        self.guild = guild
+        self._build_items()
+
+    def _build_items(self) -> None:
+        self.clear_items()
+        poll = self.cog.data.get("polls", {}).get(self.poll_id)
+        if not poll:
+            return
+        closed = bool(poll.get("closed", False))
+        sticky = bool(poll.get("sticky", False))
+
+        btn_voters = discord.ui.Button(label="View Voters", style=discord.ButtonStyle.secondary, row=0)
+        btn_voters.callback = self._on_voters
+        self.add_item(btn_voters)
+
+        btn_edit = discord.ui.Button(label="Edit Ballot", style=discord.ButtonStyle.secondary, row=0)
+        btn_edit.callback = self._on_edit
+        self.add_item(btn_edit)
+
+        btn_sticky = discord.ui.Button(
+            label=f"Sticky: {'ON' if sticky else 'OFF'}",
+            style=discord.ButtonStyle.secondary,
+            row=1,
+        )
+        btn_sticky.callback = self._on_sticky
+        self.add_item(btn_sticky)
+
+        btn_close = discord.ui.Button(
+            label="Reopen Ballot" if closed else "Close Ballot",
+            style=discord.ButtonStyle.success if closed else discord.ButtonStyle.danger,
+            row=1,
+        )
+        btn_close.callback = self._on_toggle_close
+        self.add_item(btn_close)
+
+    async def _on_voters(self, interaction: discord.Interaction):
+        poll = self.cog.data.get("polls", {}).get(self.poll_id)
+        if not poll:
+            await interaction.response.send_message("Ballot not found.", ephemeral=True)
+            return
+        embed = build_voters_embed(poll, self.guild)
+        await interaction.response.edit_message(content=None, embed=embed, view=self)
+
+    async def _on_edit(self, interaction: discord.Interaction):
+        poll = self.cog.data.get("polls", {}).get(self.poll_id)
+        if not poll:
+            await interaction.response.send_message("Ballot not found.", ephemeral=True)
+            return
+
+        async def _after_edit(modal_inter: discord.Interaction):
+            self.cog.save_data()
+            new_view = PollPublicView(self.cog, self.poll_id)
+            self.cog.bot.add_view(new_view)
+            await self.cog.refresh_poll_message(self.poll_id, new_view)
+            self._build_items()
+            await modal_inter.response.edit_message(content="Ballot updated live.", embed=None, view=self)
+
+        await interaction.response.send_modal(PollEditModal(poll, _after_edit))
+
+    async def _on_sticky(self, interaction: discord.Interaction):
+        poll = self.cog.data.get("polls", {}).get(self.poll_id)
+        if not poll:
+            await interaction.response.send_message("Ballot not found.", ephemeral=True)
+            return
+        poll["sticky"] = not poll.get("sticky", False)
+        self.cog.save_data()
+        self.cog.msg_counts[self.poll_id] = 0
+        self._build_items()
+        state = f"ON (silent repost every {poll.get('sticky_threshold', DEFAULT_STICKY_THRESHOLD)} messages)" if poll["sticky"] else "OFF"
+        await interaction.response.edit_message(content=f"Sticky mode is now **{state}**.", embed=None, view=self)
+
+    async def _on_toggle_close(self, interaction: discord.Interaction):
+        poll = self.cog.data.get("polls", {}).get(self.poll_id)
+        if not poll:
+            await interaction.response.send_message("Ballot not found.", ephemeral=True)
+            return
+        poll["closed"] = not poll.get("closed", False)
+        if poll["closed"]:
+            poll["sticky"] = False
+        self.cog.save_data()
+        new_view = PollPublicView(self.cog, self.poll_id)
+        self.cog.bot.add_view(new_view)
+        await self.cog.refresh_poll_message(self.poll_id, new_view)
+        self._build_items()
+        status_txt = "Ballot closed and locked." if poll["closed"] else "Ballot reopened."
+        await interaction.response.edit_message(content=status_txt, embed=None, view=self)
+
+
 class PollPublicView(discord.ui.View):
     def __init__(self, cog: "PollsCog", poll_id: str):
         super().__init__(timeout=None)
@@ -435,13 +512,12 @@ class PollPublicView(discord.ui.View):
 
         options: List[str] = poll.get("options", [])
         closed: bool = bool(poll.get("closed", False))
-        sticky: bool = bool(poll.get("sticky", False))
 
         for idx, opt in enumerate(options[:10]):
             row = 0 if idx < 5 else 1
             btn = discord.ui.Button(
                 label=_short_btn_label(idx, opt),
-                style=discord.ButtonStyle.secondary if closed else discord.ButtonStyle.primary,
+                style=discord.ButtonStyle.secondary,
                 disabled=closed,
                 custom_id=f"nrfc_poll:{self.poll_id}:vote:{idx}",
                 row=row,
@@ -449,56 +525,24 @@ class PollPublicView(discord.ui.View):
             btn.callback = self._make_vote_cb(idx)
             self.add_item(btn)
 
-        admin_row = 1 if len(options) <= 5 else 2
-
-        btn_voters = discord.ui.Button(
-            label="Voters",
-            emoji="👁️",
+        staff_row = 1 if len(options) <= 5 else 2
+        btn_staff = discord.ui.Button(
+            label="Staff",
             style=discord.ButtonStyle.secondary,
-            custom_id=f"nrfc_poll:{self.poll_id}:voters",
-            row=admin_row,
+            custom_id=f"nrfc_poll:{self.poll_id}:staff",
+            row=staff_row,
         )
-        btn_voters.callback = self._on_voters
-        self.add_item(btn_voters)
-
-        btn_edit = discord.ui.Button(
-            label="Edit",
-            emoji="✏️",
-            style=discord.ButtonStyle.secondary,
-            custom_id=f"nrfc_poll:{self.poll_id}:edit",
-            row=admin_row,
-        )
-        btn_edit.callback = self._on_edit
-        self.add_item(btn_edit)
-
-        btn_sticky = discord.ui.Button(
-            label="Sticky: ON" if sticky else "Sticky: OFF",
-            emoji="📌",
-            style=discord.ButtonStyle.success if sticky else discord.ButtonStyle.secondary,
-            custom_id=f"nrfc_poll:{self.poll_id}:sticky",
-            row=admin_row,
-        )
-        btn_sticky.callback = self._on_sticky
-        self.add_item(btn_sticky)
-
-        btn_close = discord.ui.Button(
-            label="Reopen" if closed else "End Poll",
-            emoji="🔓" if closed else "🔒",
-            style=discord.ButtonStyle.success if closed else discord.ButtonStyle.danger,
-            custom_id=f"nrfc_poll:{self.poll_id}:close",
-            row=admin_row,
-        )
-        btn_close.callback = self._on_toggle_close
-        self.add_item(btn_close)
+        btn_staff.callback = self._on_staff
+        self.add_item(btn_staff)
 
     def _make_vote_cb(self, idx: int):
         async def _cb(interaction: discord.Interaction):
             poll = self.cog.data.get("polls", {}).get(self.poll_id)
             if not poll:
-                await interaction.response.send_message("This poll no longer exists.", ephemeral=True)
+                await interaction.response.send_message("This ballot is no longer active.", ephemeral=True)
                 return
             if poll.get("closed"):
-                await interaction.response.send_message("This poll has ended.", ephemeral=True)
+                await interaction.response.send_message("This ballot is closed.", ephemeral=True)
                 return
 
             uid = str(interaction.user.id)
@@ -509,17 +553,17 @@ class PollPublicView(discord.ui.View):
             if multi:
                 if idx in current:
                     current.remove(idx)
-                    action_txt = f"Removed vote for **{poll['options'][idx]}**."
+                    action_txt = f"Removed selection: **{idx + 1:02d} · {poll['options'][idx]}**"
                 else:
                     current.append(idx)
-                    action_txt = f"Voted for **{poll['options'][idx]}**."
+                    action_txt = f"Vote recorded: **{idx + 1:02d} · {poll['options'][idx]}**"
             else:
                 if current == [idx]:
                     current = []
-                    action_txt = "Removed your vote."
+                    action_txt = "Your vote has been cleared."
                 else:
                     current = [idx]
-                    action_txt = f"Voted for **{poll['options'][idx]}**."
+                    action_txt = f"Vote recorded: **{idx + 1:02d} · {poll['options'][idx]}**"
 
             if current:
                 votes[uid] = sorted(set(current))
@@ -529,72 +573,88 @@ class PollPublicView(discord.ui.View):
             self.cog.save_data()
             embed = build_poll_embed(poll, interaction.guild, is_preview=False)
             await interaction.response.edit_message(embed=embed, view=self)
-            await interaction.followup.send(f"🔒 {action_txt} *(Anonymous — visible to admins only)*", ephemeral=True)
+            await interaction.followup.send(
+                f"{action_txt}\n*Your response is private and never shown publicly.*",
+                ephemeral=True,
+            )
         return _cb
 
-    async def _on_voters(self, interaction: discord.Interaction):
+    async def _on_staff(self, interaction: discord.Interaction):
         if not _is_admin(interaction.user):
-            await interaction.response.send_message("🔒 Voter identities are visible to admins only.", ephemeral=True)
+            await interaction.response.send_message(
+                "This menu is restricted to Club Management. Your vote remains confidential.",
+                ephemeral=True,
+            )
             return
-        poll = self.cog.data.get("polls", {}).get(self.poll_id)
-        if not poll:
-            await interaction.response.send_message("Poll not found.", ephemeral=True)
-            return
-        embed = build_voters_embed(poll, interaction.guild)
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        panel = PollStaffPanelView(self.cog, self.poll_id, interaction.guild)
+        await interaction.response.send_message(
+            content="**Management Controls** — private to you:",
+            view=panel,
+            ephemeral=True,
+        )
+
+
+class PollSandboxStaffView(discord.ui.View):
+    def __init__(self, parent: "PollSandboxPreviewView"):
+        super().__init__(timeout=300)
+        self.parent = parent
+        self._build_items()
+
+    def _build_items(self) -> None:
+        self.clear_items()
+        closed = bool(self.parent.poll["closed"])
+        sticky = bool(self.parent.poll["sticky"])
+
+        btn_voters = discord.ui.Button(label="View Voters", style=discord.ButtonStyle.secondary, row=0)
+        btn_voters.callback = self._on_voters
+        self.add_item(btn_voters)
+
+        btn_edit = discord.ui.Button(label="Edit Ballot", style=discord.ButtonStyle.secondary, row=0)
+        btn_edit.callback = self._on_edit
+        self.add_item(btn_edit)
+
+        btn_sticky = discord.ui.Button(
+            label=f"Sticky: {'ON' if sticky else 'OFF'}",
+            style=discord.ButtonStyle.secondary,
+            row=1,
+        )
+        btn_sticky.callback = self._on_sticky
+        self.add_item(btn_sticky)
+
+        btn_close = discord.ui.Button(
+            label="Reopen Ballot" if closed else "Close Ballot",
+            style=discord.ButtonStyle.success if closed else discord.ButtonStyle.danger,
+            row=1,
+        )
+        btn_close.callback = self._on_toggle_close
+        self.add_item(btn_close)
+
+    async def _on_voters(self, interaction: discord.Interaction):
+        embed = build_voters_embed(self.parent.poll, self.parent.guild)
+        await interaction.response.edit_message(content=None, embed=embed, view=self)
 
     async def _on_edit(self, interaction: discord.Interaction):
-        if not _is_admin(interaction.user):
-            await interaction.response.send_message("Only admins can edit polls.", ephemeral=True)
-            return
-        poll = self.cog.data.get("polls", {}).get(self.poll_id)
-        if not poll:
-            await interaction.response.send_message("Poll not found.", ephemeral=True)
-            return
-
         async def _after_edit(modal_inter: discord.Interaction):
-            self.cog.save_data()
-            new_view = PollPublicView(self.cog, self.poll_id)
-            self.cog.bot.add_view(new_view)
-            await self.cog.refresh_poll_message(self.poll_id, new_view)
-            await modal_inter.response.send_message("✅ Poll updated live!", ephemeral=True)
+            self.parent._build_items()
+            self._build_items()
+            await modal_inter.response.edit_message(content="Preview ballot updated.", embed=None, view=self)
 
-        await interaction.response.send_modal(PollEditModal(poll, _after_edit))
+        await interaction.response.send_modal(PollEditModal(self.parent.poll, _after_edit))
 
     async def _on_sticky(self, interaction: discord.Interaction):
-        if not _is_admin(interaction.user):
-            await interaction.response.send_message("Only admins can toggle sticky mode.", ephemeral=True)
-            return
-        poll = self.cog.data.get("polls", {}).get(self.poll_id)
-        if not poll:
-            await interaction.response.send_message("Poll not found.", ephemeral=True)
-            return
-        poll["sticky"] = not poll.get("sticky", False)
-        self.cog.save_data()
-        self.cog.msg_counts[self.poll_id] = 0
+        self.parent.poll["sticky"] = not self.parent.poll["sticky"]
         self._build_items()
-        embed = build_poll_embed(poll, interaction.guild, is_preview=False)
-        await interaction.response.edit_message(embed=embed, view=self)
-        state = f"ON (repost silently every {poll.get('sticky_threshold', DEFAULT_STICKY_THRESHOLD)} msgs)" if poll["sticky"] else "OFF"
-        await interaction.followup.send(f"📌 Sticky mode is now **{state}**.", ephemeral=True)
+        state = "ON" if self.parent.poll["sticky"] else "OFF"
+        await interaction.response.edit_message(content=f"Sticky mode is now **{state}**.", embed=None, view=self)
 
     async def _on_toggle_close(self, interaction: discord.Interaction):
-        if not _is_admin(interaction.user):
-            await interaction.response.send_message("Only admins can end or reopen polls.", ephemeral=True)
-            return
-        poll = self.cog.data.get("polls", {}).get(self.poll_id)
-        if not poll:
-            await interaction.response.send_message("Poll not found.", ephemeral=True)
-            return
-        poll["closed"] = not poll.get("closed", False)
-        if poll["closed"]:
-            poll["sticky"] = False
-        self.cog.save_data()
+        self.parent.poll["closed"] = not self.parent.poll["closed"]
+        if self.parent.poll["closed"]:
+            self.parent.poll["sticky"] = False
+        self.parent._build_items()
         self._build_items()
-        embed = build_poll_embed(poll, interaction.guild, is_preview=False)
-        await interaction.response.edit_message(embed=embed, view=self)
-        status_txt = "🔒 Poll ended and locked." if poll["closed"] else "🔓 Poll reopened for voting."
-        await interaction.followup.send(status_txt, ephemeral=True)
+        status_txt = "Preview ballot closed." if self.parent.poll["closed"] else "Preview ballot reopened."
+        await interaction.response.edit_message(content=status_txt, embed=None, view=self)
 
 
 class PollSandboxPreviewView(discord.ui.View):
@@ -603,8 +663,8 @@ class PollSandboxPreviewView(discord.ui.View):
         self.guild = guild
         self.poll = {
             "question": "Preferred Matchday Warmup Time?",
-            "note": "Anonymous poll — only admins can view voter names.",
-            "options": ["7:30 PM EST (30m warmup)", "7:45 PM EST (15m warmup)", "8:00 PM EST (Jump straight in)"],
+            "note": "Confidential club ballot — select your preferred start window.",
+            "options": ["7:30 PM EST (30m warmup)", "7:45 PM EST (15m warmup)", "8:00 PM EST (Kickoff only)"],
             "sticky": True,
             "sticky_threshold": DEFAULT_STICKY_THRESHOLD,
             "multi": False,
@@ -624,46 +684,22 @@ class PollSandboxPreviewView(discord.ui.View):
         self.clear_items()
         options = self.poll["options"]
         closed = bool(self.poll["closed"])
-        sticky = bool(self.poll["sticky"])
 
         for idx, opt in enumerate(options[:10]):
             row = 0 if idx < 5 else 1
             btn = discord.ui.Button(
                 label=_short_btn_label(idx, opt),
-                style=discord.ButtonStyle.secondary if closed else discord.ButtonStyle.primary,
+                style=discord.ButtonStyle.secondary,
                 disabled=closed,
                 row=row,
             )
             btn.callback = self._make_vote_cb(idx)
             self.add_item(btn)
 
-        admin_row = 1 if len(options) <= 5 else 2
-
-        btn_voters = discord.ui.Button(label="Voters", emoji="👁️", style=discord.ButtonStyle.secondary, row=admin_row)
-        btn_voters.callback = self._on_voters
-        self.add_item(btn_voters)
-
-        btn_edit = discord.ui.Button(label="Edit", emoji="✏️", style=discord.ButtonStyle.secondary, row=admin_row)
-        btn_edit.callback = self._on_edit
-        self.add_item(btn_edit)
-
-        btn_sticky = discord.ui.Button(
-            label="Sticky: ON" if sticky else "Sticky: OFF",
-            emoji="📌",
-            style=discord.ButtonStyle.success if sticky else discord.ButtonStyle.secondary,
-            row=admin_row,
-        )
-        btn_sticky.callback = self._on_sticky
-        self.add_item(btn_sticky)
-
-        btn_close = discord.ui.Button(
-            label="Reopen" if closed else "End Poll",
-            emoji="🔓" if closed else "🔒",
-            style=discord.ButtonStyle.success if closed else discord.ButtonStyle.danger,
-            row=admin_row,
-        )
-        btn_close.callback = self._on_toggle_close
-        self.add_item(btn_close)
+        staff_row = 1 if len(options) <= 5 else 2
+        btn_staff = discord.ui.Button(label="Staff", style=discord.ButtonStyle.secondary, row=staff_row)
+        btn_staff.callback = self._on_staff
+        self.add_item(btn_staff)
 
     def _make_vote_cb(self, idx: int):
         async def _cb(interaction: discord.Interaction):
@@ -677,37 +713,18 @@ class PollSandboxPreviewView(discord.ui.View):
             await interaction.response.edit_message(embed=embed, view=self)
         return _cb
 
-    async def _on_voters(self, interaction: discord.Interaction):
-        embed = build_voters_embed(self.poll, self.guild)
-        await interaction.response.send_message(embed=embed, ephemeral=True)
-
-    async def _on_edit(self, interaction: discord.Interaction):
-        async def _after_edit(modal_inter: discord.Interaction):
-            self._build_items()
-            embed = build_poll_embed(self.poll, self.guild, is_preview=True)
-            await modal_inter.response.edit_message(embed=embed, view=self)
-
-        await interaction.response.send_modal(PollEditModal(self.poll, _after_edit))
-
-    async def _on_sticky(self, interaction: discord.Interaction):
-        self.poll["sticky"] = not self.poll["sticky"]
-        self._build_items()
-        embed = build_poll_embed(self.poll, self.guild, is_preview=True)
-        await interaction.response.edit_message(embed=embed, view=self)
-
-    async def _on_toggle_close(self, interaction: discord.Interaction):
-        self.poll["closed"] = not self.poll["closed"]
-        if self.poll["closed"]:
-            self.poll["sticky"] = False
-        self._build_items()
-        embed = build_poll_embed(self.poll, self.guild, is_preview=True)
-        await interaction.response.edit_message(embed=embed, view=self)
+    async def _on_staff(self, interaction: discord.Interaction):
+        await interaction.response.send_message(
+            content="**Management Controls (Preview)** — private to you:",
+            view=PollSandboxStaffView(self),
+            ephemeral=True,
+        )
 
 
 class PollsCog(commands.Cog):
     poll_group = app_commands.Group(
         name="poll",
-        description="Create, preview, and manage anonymous sticky club polls",
+        description="Create, preview, and manage confidential club ballots",
     )
 
     def __init__(self, bot: commands.Bot):
@@ -799,18 +816,17 @@ class PollsCog(commands.Cog):
                 except (discord.Forbidden, discord.HTTPException):
                     pass
 
-    @poll_group.command(name="preview", description="Preview a mobile-friendly anonymous sticky poll privately")
+    @poll_group.command(name="preview", description="Preview the confidential club ballot privately")
     async def poll_preview(self, interaction: discord.Interaction):
         view = PollSandboxPreviewView(interaction.guild, interaction.user)
         embed = build_poll_embed(view.poll, interaction.guild, is_preview=True)
         await interaction.response.send_message(
-            content="Private sandbox preview — test voting, **Voters** (Admin), **Edit**, **Sticky**, and **End Poll**:",
             embed=embed,
             view=view,
             ephemeral=True,
         )
 
-    @poll_group.command(name="create", description="Create a new anonymous poll (with private preview before posting)")
+    @poll_group.command(name="create", description="Create a new confidential club ballot (with private preview)")
     @app_commands.describe(channel="Optional channel to post in (defaults to current channel)")
     async def poll_create(
         self,
@@ -818,7 +834,7 @@ class PollsCog(commands.Cog):
         channel: Optional[discord.TextChannel] = None,
     ):
         if not _is_admin(interaction.user):
-            await interaction.response.send_message("Only admins can create polls.", ephemeral=True)
+            await interaction.response.send_message("Only Club Management can create ballots.", ephemeral=True)
             return
         target_id = channel.id if channel else interaction.channel_id
         await interaction.response.send_modal(PollDraftModal(self, target_id))

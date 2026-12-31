@@ -65,65 +65,53 @@ def build_poll_embed(
     max_count = max(counts) if counts else 0
 
     status_tag = "CLOSED" if closed else ("PREVIEW" if is_preview else "OPEN")
-    mode_tag = "MULTIPLE CHOICE" if multi else "SINGLE CHOICE"
+    mode_txt = "Select one or more answers" if multi else "Select one answer"
     question = (poll.get("question") or "Club Ballot").strip()
 
-    header_lines: List[str] = [
-        f"`{status_tag}`  ·  `{mode_tag}`",
-        "-# All votes are anonymous and protected.",
-        "",
+    lines: List[str] = [
         f"# {question}",
+        f"-# {mode_txt}  ·  All votes are anonymous and protected.",
     ]
     if note:
-        header_lines.append(f"*{note}*")
+        lines.append(f"-# *{note}*")
+    lines.append("")
 
-    embed = discord.Embed(
-        description="\n".join(header_lines),
-        color=CHARCOAL if closed else ROYAL_GOLD,
-        timestamp=datetime.fromtimestamp(poll.get("created_at", time.time()), tz=timezone.utc),
-    )
-
-    option_blocks: List[str] = []
     for idx, opt in enumerate(options):
         c = counts[idx]
         pct = round((c / total_votes) * 100) if total_votes > 0 else 0
-        bar = _sleek_bar(c, total_votes, width=14)
+        bar = _sleek_bar(c, total_votes, width=12)
         v_word = "vote" if c == 1 else "votes"
         lead_tag = ""
         if total_votes > 0 and c == max_count:
             lead_tag = "  `RESULT`" if closed else "  `LEADING`"
-        option_blocks.append(f"`{idx + 1:02d}`  **{opt}**{lead_tag}\n`{bar}`  `{pct:>3}%` · {c} {v_word}")
+        lines.append(f"### {idx + 1:02d} · {opt}{lead_tag}")
+        lines.append(f"-# `{bar}`  **{pct}%** · {c} {v_word}")
 
-    closing_line = (
-        "-# Voting has concluded. Final results are locked."
-        if closed
-        else "-# Select an option below to cast or change your vote."
-    )
-    options_text = ("\n\n".join(option_blocks).strip() or "*No options configured*")
-    options_text = f"{options_text}\n\n────────────────────\n{closing_line}"
-    if len(options_text) > 1020:
-        options_text = options_text[:1000].rstrip() + "\n…*(truncated)*"
+    lines.append("")
+    if closed:
+        lines.append("-# Voting has concluded. Final results are locked.")
+    else:
+        lines.append("-# Tap your choice below to cast or change your vote.")
 
-    embed.add_field(
-        name="\u200b",
-        value=options_text,
-        inline=False,
+    desc = "\n".join(lines).strip()
+    if len(desc) > 4000:
+        desc = desc[:3980].rstrip() + "\n…*(truncated)*"
+
+    embed = discord.Embed(
+        description=desc,
+        color=CHARCOAL if closed else ROYAL_GOLD,
+        timestamp=datetime.fromtimestamp(poll.get("created_at", time.time()), tz=timezone.utc),
     )
 
     icon_url = guild.icon.url if (guild and guild.icon) else None
     if icon_url:
-        embed.set_author(name="NEXUS ROYALS FC  —  OFFICIAL BALLOT", icon_url=icon_url)
+        embed.set_author(name=f"NEXUS ROYALS FC  —  {status_tag}", icon_url=icon_url)
         embed.set_thumbnail(url=icon_url)
     else:
-        embed.set_author(name="NEXUS ROYALS FC  —  OFFICIAL BALLOT")
+        embed.set_author(name=f"NEXUS ROYALS FC  —  {status_tag}")
 
-    voter_lbl = f"{unique_voters} response" if unique_voters == 1 else f"{unique_voters} responses"
-    if closed:
-        footer_text = f"Ballot Closed  •  {voter_lbl}  •  Confidential"
-    elif is_preview:
-        footer_text = f"Private Preview  •  {voter_lbl}  •  Confidential"
-    else:
-        footer_text = f"Nexus Royals FC  •  {voter_lbl}  •  Confidential"
+    voter_lbl = f"{unique_voters} vote" if unique_voters == 1 else f"{unique_voters} votes"
+    footer_text = f"{voter_lbl}  •  Anonymous & Protected"
     embed.set_footer(text=footer_text, icon_url=icon_url)
     return embed
 
@@ -534,19 +522,36 @@ class PollPublicView(discord.ui.View):
         options: List[str] = poll.get("options", [])
         closed: bool = bool(poll.get("closed", False))
 
-        for idx, opt in enumerate(options[:10]):
-            row = 0 if idx < 5 else 1
-            btn = discord.ui.Button(
-                label=_short_btn_label(idx, opt),
-                style=discord.ButtonStyle.secondary,
+        if len(options) <= 4:
+            for idx, opt in enumerate(options):
+                btn = discord.ui.Button(
+                    label=_short_btn_label(idx, opt, max_len=70),
+                    style=discord.ButtonStyle.secondary,
+                    disabled=closed,
+                    custom_id=f"nrfc_poll:{self.poll_id}:vote:{idx}",
+                    row=idx,
+                )
+                btn.callback = self._make_vote_cb(idx)
+                self.add_item(btn)
+            staff_row = len(options)
+        else:
+            multi = bool(poll.get("multi", False))
+            sel_opts = [
+                discord.SelectOption(label=f"{idx + 1:02d} · {opt[:90]}", value=str(idx))
+                for idx, opt in enumerate(options[:10])
+            ]
+            sel = discord.ui.Select(
+                placeholder="Select your answer...",
+                min_values=1,
+                max_values=len(sel_opts) if multi else 1,
+                options=sel_opts,
                 disabled=closed,
-                custom_id=f"nrfc_poll:{self.poll_id}:vote:{idx}",
-                row=row,
+                custom_id=f"nrfc_poll:{self.poll_id}:select",
+                row=0,
             )
-            btn.callback = self._make_vote_cb(idx)
-            self.add_item(btn)
-
-        staff_row = 1 if len(options) <= 5 else 2
+            sel.callback = self._on_select_vote
+            self.add_item(sel)
+            staff_row = 1
         btn_staff = discord.ui.Button(
             label="Staff",
             style=discord.ButtonStyle.secondary,
@@ -599,6 +604,27 @@ class PollPublicView(discord.ui.View):
                 ephemeral=True,
             )
         return _cb
+
+    async def _on_select_vote(self, interaction: discord.Interaction):
+        poll = self.cog.data.get("polls", {}).get(self.poll_id)
+        if not poll:
+            await interaction.response.send_message("This ballot is no longer active.", ephemeral=True)
+            return
+        if poll.get("closed"):
+            await interaction.response.send_message("This ballot is closed.", ephemeral=True)
+            return
+
+        uid = str(interaction.user.id)
+        chosen = sorted({int(v) for v in interaction.data.get("values", []) if str(v).isdigit()})
+        poll.setdefault("votes", {})[uid] = chosen
+        self.cog.save_data()
+        picked_txt = ", ".join(f"**{i + 1:02d} · {poll['options'][i]}**" for i in chosen if 0 <= i < len(poll["options"]))
+        embed = build_poll_embed(poll, interaction.guild, is_preview=False)
+        await interaction.response.edit_message(embed=embed, view=self)
+        await interaction.followup.send(
+            f"Vote recorded: {picked_txt}\n*Your response is private and never shown publicly.*",
+            ephemeral=True,
+        )
 
     async def _on_staff(self, interaction: discord.Interaction):
         if not _is_admin(interaction.user):
@@ -706,18 +732,17 @@ class PollSandboxPreviewView(discord.ui.View):
         options = self.poll["options"]
         closed = bool(self.poll["closed"])
 
-        for idx, opt in enumerate(options[:10]):
-            row = 0 if idx < 5 else 1
+        for idx, opt in enumerate(options[:4]):
             btn = discord.ui.Button(
-                label=_short_btn_label(idx, opt),
+                label=_short_btn_label(idx, opt, max_len=70),
                 style=discord.ButtonStyle.secondary,
                 disabled=closed,
-                row=row,
+                row=idx,
             )
             btn.callback = self._make_vote_cb(idx)
             self.add_item(btn)
 
-        staff_row = 1 if len(options) <= 5 else 2
+        staff_row = min(len(options), 4)
         btn_staff = discord.ui.Button(label="Staff", style=discord.ButtonStyle.secondary, row=staff_row)
         btn_staff.callback = self._on_staff
         self.add_item(btn_staff)

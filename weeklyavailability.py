@@ -439,13 +439,33 @@ class AvailabilityNoteModal(discord.ui.Modal, title="Availability Note / Comment
     def __init__(self, picker: "_BaseAvailabilityPickerView"):
         super().__init__()
         self.picker = picker
-        if picker.note:
+        if picker.note_locked:
+            self.title = "Add Follow-Up Note (Locked)"
+            self.note_input.label = "Add update (original note is locked)"
+            self.note_input.placeholder = "Past 24h: original note cannot be removed. Type your new update here..."
+            self.note_input.required = True
+            self.note_input.max_length = 180
+        elif picker.note:
             self.note_input.default = picker.note
 
     async def on_submit(self, interaction: discord.Interaction):
         cleaned = " ".join((self.note_input.value or "").split()).strip()
-        self.picker.note = cleaned
-        self.picker.notice = "Note updated — tap Done to save." if cleaned else "Note cleared — tap Done to save."
+        if self.picker.note_locked:
+            if cleaned:
+                stamp = datetime.now(CLUB_TZ).strftime("%b %d %I:%M %p")
+                self.picker.note = f"{self.picker.note} | [{stamp}] {cleaned}"
+                self.picker.notice = "Follow-up added (original note locked) — tap Done to save."
+            else:
+                self.picker.notice = "Original note is locked (24h+) and cannot be removed."
+        else:
+            self.picker.note = cleaned
+            if cleaned:
+                if not self.picker.note_created_at:
+                    self.picker.note_created_at = int(time.time())
+                self.picker.notice = "Note updated — tap Done to save."
+            else:
+                self.picker.note_created_at = None
+                self.picker.notice = "Note cleared — tap Done to save."
         self.picker._build_items()
         await interaction.response.edit_message(content=self.picker.build_content(), view=self.picker)
 
@@ -467,7 +487,15 @@ class _BaseAvailabilityPickerView(discord.ui.View):
         }
         self.unavailable: bool = bool(existing.get("unavailable", False))
         self.note: str = " ".join(str(existing.get("note", "") or "").split()).strip()
+        raw_ts = existing.get("note_created_at")
+        if raw_ts is None and self.note:
+            raw_ts = existing.get("updated_at")
+        self.note_created_at: Optional[int] = int(raw_ts) if raw_ts else None
         self.notice: Optional[str] = None
+
+    @property
+    def note_locked(self) -> bool:
+        return bool(self.note and self.note_created_at and (time.time() - self.note_created_at) >= 86400)
         self._build_items()
 
     def build_content(self) -> str:
@@ -531,7 +559,7 @@ class _BaseAvailabilityPickerView(discord.ui.View):
         self.add_item(btn_same)
 
         btn_note = discord.ui.Button(
-            label="Edit Note" if self.note else "Add Note",
+            label="Add Follow-Up" if self.note_locked else ("Edit Note" if self.note else "Add Note"),
             style=discord.ButtonStyle.primary if self.note else discord.ButtonStyle.secondary,
             row=2,
         )
@@ -785,6 +813,7 @@ class SandboxPickerView(_BaseAvailabilityPickerView):
             "late_times": saved_times,
             "unavailable": self.unavailable,
             "note": self.note,
+            "note_created_at": self.note_created_at,
         }
         embed = render_week_embed(
             self.parent_card.week_start,
@@ -873,6 +902,7 @@ class AvailabilityPickerView(_BaseAvailabilityPickerView):
             "late_times": saved_times,
             "unavailable": self.unavailable,
             "note": self.note,
+            "note_created_at": self.note_created_at,
             "updated_at": int(time.time()),
         }
         self.cog.save_data()

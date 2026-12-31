@@ -50,7 +50,7 @@ def _default_guild_schedule() -> dict:
         "availability_channel_id": DEFAULT_AVAILABILITY_CHANNEL_ID,
         "last_message_id": None,
         "week_label": "DEC 28 – JAN 3",
-        "status_note": "Sunday NAPC opponents pending",
+        "status_note": "Full weekend schedule locked",
         "offday_note": "Division grind on off days — stay active!",
         "completed_leagues": [
             {"name": "NAL League", "badge": "🏆", "result": "CHAMPIONS"},
@@ -58,7 +58,7 @@ def _default_guild_schedule() -> dict:
         ],
         "active_leagues": [
             {"name": "PCA", "summary": "3 of 3 Scheduled (Sat)", "prize": "$500", "standing": "#5"},
-            {"name": "NAPC", "summary": "3 Games TBD (Sun)", "prize": "$350", "standing": "#6"},
+            {"name": "NAPC", "summary": "2 Games + 1 FF (Sun)", "prize": "$350", "standing": "#6"},
         ],
         "days": {
             "Saturday": {
@@ -94,10 +94,32 @@ def _default_guild_schedule() -> dict:
             "Sunday": {
                 "date_label": "JAN 3",
                 "league": "NAPC",
-                "matches": [],
-                "tbd_time_label": "8:00 PM EST",
-                "tbd_timestamp": 1799024400,
-                "tbd_text": "3 Games — Opponents TBD",
+                "matches": [
+                    {
+                        "time_label": "8:00 PM EST",
+                        "timestamp": 1799024400,
+                        "opponent": "Es Alderlane CF",
+                        "home_away": "Away",
+                        "note": "",
+                    },
+                    {
+                        "time_label": "8:30 PM EST",
+                        "timestamp": 1799026200,
+                        "opponent": "Forfeit (FF)",
+                        "home_away": "FF",
+                        "note": "No match — 30 min break before Game 3",
+                    },
+                    {
+                        "time_label": "9:00 PM EST",
+                        "timestamp": 1799028000,
+                        "opponent": "AC Vendetta",
+                        "home_away": "Away",
+                        "note": "",
+                    },
+                ],
+                "tbd_text": "",
+                "tbd_timestamp": None,
+                "tbd_time_label": "",
             },
         },
     }
@@ -227,7 +249,9 @@ class ScheduleCog(commands.Cog):
                     )
                     ha = (m.get("home_away") or "Home").strip().lower()
                     opp = m.get("opponent") or "TBD"
-                    if ha == "away":
+                    if ha == "ff":
+                        fixture = f"> ⏭️ **{opp}**"
+                    elif ha == "away":
                         fixture = f"> {opp} vs **Nexus Royals FC** *(A)*"
                     elif ha == "home":
                         fixture = f"> **Nexus Royals FC** vs {opp} *(H)*"
@@ -443,6 +467,7 @@ class ScheduleCog(commands.Cog):
             app_commands.Choice(name="Home", value="Home"),
             app_commands.Choice(name="Away", value="Away"),
             app_commands.Choice(name="Neutral", value="Neutral"),
+            app_commands.Choice(name="Forfeit (FF)", value="FF"),
         ],
     )
     async def schedule_add_match(

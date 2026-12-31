@@ -1,6 +1,7 @@
 import asyncio
 import json
 import time
+from datetime import datetime, timezone
 import uuid
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -65,23 +66,20 @@ def build_poll_embed(
 
     status_tag = "CLOSED" if closed else ("PREVIEW" if is_preview else "OPEN")
     mode_tag = "MULTIPLE CHOICE" if multi else "SINGLE CHOICE"
-    question = poll.get("question", "Club Ballot")
+    question = (poll.get("question") or "Club Ballot").strip()
 
     header_lines: List[str] = [
-        f"## {question}",
-    ]
-    if note:
-        header_lines.append(f"*{note}*")
-    header_lines.extend([
-        "",
         "> **All votes are anonymous and protected.**",
         "",
         f"`{status_tag}`  ·  `{mode_tag}`",
-    ])
+    ]
+    if note:
+        header_lines.append(f"*{note}*")
 
     embed = discord.Embed(
         description="\n".join(header_lines),
         color=CHARCOAL if closed else ROYAL_GOLD,
+        timestamp=datetime.fromtimestamp(poll.get("created_at", time.time()), tz=timezone.utc),
     )
 
     option_blocks: List[str] = []
@@ -95,30 +93,37 @@ def build_poll_embed(
             lead_tag = "  `RESULT`" if closed else "  `LEADING`"
         option_blocks.append(f"`{idx + 1:02d}`  **{opt}**{lead_tag}\n`{bar}`  `{pct:>3}%` · {c} {v_word}")
 
-    options_text = "\n\n".join(option_blocks).strip() or "*No options configured*"
+    closing_line = (
+        "*Voting has concluded. Final results are locked.*"
+        if closed
+        else "*Select an option below to cast or change your vote.*"
+    )
+    options_text = ("\n\n".join(option_blocks).strip() or "*No options configured*")
+    options_text = f"{options_text}\n\n────────────────────\n{closing_line}"
     if len(options_text) > 1020:
         options_text = options_text[:1000].rstrip() + "\n…*(truncated)*"
 
     embed.add_field(
-        name="\u200b\nBALLOT OPTIONS",
+        name=f"\u200b\n{question[:250]}",
         value=options_text,
         inline=False,
     )
 
-    if guild and guild.icon:
-        embed.set_author(name="NEXUS ROYALS FC  —  OFFICIAL BALLOT", icon_url=guild.icon.url)
-        embed.set_thumbnail(url=guild.icon.url)
+    icon_url = guild.icon.url if (guild and guild.icon) else None
+    if icon_url:
+        embed.set_author(name="NEXUS ROYALS FC  —  OFFICIAL BALLOT", icon_url=icon_url)
+        embed.set_thumbnail(url=icon_url)
     else:
         embed.set_author(name="NEXUS ROYALS FC  —  OFFICIAL BALLOT")
 
     voter_lbl = f"{unique_voters} response" if unique_voters == 1 else f"{unique_voters} responses"
     if closed:
-        footer_text = f"Ballot closed  •  {voter_lbl}  •  Voter identities protected"
+        footer_text = f"Ballot Closed  •  {voter_lbl}  •  Confidential"
     elif is_preview:
-        footer_text = f"Private preview  •  {voter_lbl}  •  Tap any option to test"
+        footer_text = f"Private Preview  •  {voter_lbl}  •  Confidential"
     else:
-        footer_text = f"{voter_lbl}  •  Confidential ballot  •  Tap an option below to vote"
-    embed.set_footer(text=footer_text)
+        footer_text = f"Nexus Royals FC  •  {voter_lbl}  •  Confidential"
+    embed.set_footer(text=footer_text, icon_url=icon_url)
     return embed
 
 

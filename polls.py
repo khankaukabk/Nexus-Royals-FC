@@ -87,7 +87,7 @@ def build_poll_embed(
         lines.append(f"### {idx + 1:02d} · {opt}{lead_tag}")
         lines.append(f"-# `{bar}`  **{pct}%** · {c} {v_word}")
 
-    lines.append("")
+    lines.extend(["", "\u200b", "\u200b"])
     if closed:
         lines.append("-# Voting has concluded. Final results are locked.")
     else:

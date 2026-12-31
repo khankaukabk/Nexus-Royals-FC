@@ -8,7 +8,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from availability import format_week_range, get_week_monday
+from weeklyavailability import format_week_range, get_week_monday
 from welcome import (
     build_welcome_embed,
     build_welcome_view,

@@ -31,7 +31,7 @@ async def on_ready():
         await bot.load_extension("welcome")
     if not getattr(bot, "_availability_loaded", False):
         bot._availability_loaded = True
-        await bot.load_extension("availability")
+        await bot.load_extension("weeklyavailability")
     if not getattr(bot, "_dashboard_loaded", False):
         bot._dashboard_loaded = True
         await bot.load_extension("dashboard")

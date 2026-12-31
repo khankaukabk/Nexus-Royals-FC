@@ -61,12 +61,14 @@ def build_poll_embed(
                 counts[i] += 1
 
     total_votes = sum(counts)
+    max_count = max(counts) if counts else 0
 
     status_tag = "CLOSED" if closed else ("PREVIEW" if is_preview else "OPEN")
     mode_tag = "MULTIPLE CHOICE" if multi else "SINGLE CHOICE"
 
     lines: List[str] = [
-        f"`{status_tag}`  ·  `CONFIDENTIAL BALLOT`  ·  `{mode_tag}`",
+        "> **All votes are anonymous and protected.**",
+        f"`{status_tag}`  ·  `{mode_tag}`",
     ]
     if note:
         lines.append(f"*{note}*")
@@ -77,8 +79,11 @@ def build_poll_embed(
         pct = round((c / total_votes) * 100) if total_votes > 0 else 0
         bar = _sleek_bar(c, total_votes, width=14)
         v_word = "vote" if c == 1 else "votes"
-        lines.append(f"`{idx + 1:02d}`  **{opt}**")
-        lines.append(f"`{bar}`  **{pct}%** · {c} {v_word}")
+        lead_tag = ""
+        if total_votes > 0 and c == max_count:
+            lead_tag = "  `RESULT`" if closed else "  `LEADING`"
+        lines.append(f"`{idx + 1:02d}`  **{opt}**{lead_tag}")
+        lines.append(f"`{bar}`  `{pct:>3}%` · {c} {v_word}")
         lines.append("")
 
     desc = "\n".join(lines).strip()
@@ -92,9 +97,10 @@ def build_poll_embed(
     )
 
     if guild and guild.icon:
-        embed.set_author(name="NEXUS ROYALS FC  —  CLUB BALLOT", icon_url=guild.icon.url)
+        embed.set_author(name="NEXUS ROYALS FC  —  OFFICIAL BALLOT", icon_url=guild.icon.url)
+        embed.set_thumbnail(url=guild.icon.url)
     else:
-        embed.set_author(name="NEXUS ROYALS FC  —  CLUB BALLOT")
+        embed.set_author(name="NEXUS ROYALS FC  —  OFFICIAL BALLOT")
 
     voter_lbl = f"{unique_voters} response" if unique_voters == 1 else f"{unique_voters} responses"
     if closed:
@@ -102,7 +108,7 @@ def build_poll_embed(
     elif is_preview:
         footer_text = f"Private preview  •  {voter_lbl}  •  Tap any option to test"
     else:
-        footer_text = f"{voter_lbl}  •  Your vote is confidential and never shown publicly"
+        footer_text = f"{voter_lbl}  •  Confidential ballot  •  Tap an option below to vote"
     embed.set_footer(text=footer_text)
     return embed
 

@@ -22,6 +22,7 @@ async def on_ready():
         bot._thread_watcher_loaded = True
         await bot.load_extension("thread_watcher")
     await bot.load_extension("schedule")
+    await bot.load_extension("rosters")
     if not getattr(bot, "_lineups_loaded", False):
         bot._lineups_loaded = True
         await bot.load_extension("lineups")

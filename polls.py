@@ -69,9 +69,10 @@ def build_poll_embed(
     question = (poll.get("question") or "Club Ballot").strip()
 
     header_lines: List[str] = [
-        "> **All votes are anonymous and protected.**",
-        "",
         f"`{status_tag}`  ·  `{mode_tag}`",
+        "-# All votes are anonymous and protected.",
+        "",
+        f"# {question}",
     ]
     if note:
         header_lines.append(f"*{note}*")
@@ -94,9 +95,9 @@ def build_poll_embed(
         option_blocks.append(f"`{idx + 1:02d}`  **{opt}**{lead_tag}\n`{bar}`  `{pct:>3}%` · {c} {v_word}")
 
     closing_line = (
-        "*Voting has concluded. Final results are locked.*"
+        "-# Voting has concluded. Final results are locked."
         if closed
-        else "*Select an option below to cast or change your vote.*"
+        else "-# Select an option below to cast or change your vote."
     )
     options_text = ("\n\n".join(option_blocks).strip() or "*No options configured*")
     options_text = f"{options_text}\n\n────────────────────\n{closing_line}"
@@ -104,7 +105,7 @@ def build_poll_embed(
         options_text = options_text[:1000].rstrip() + "\n…*(truncated)*"
 
     embed.add_field(
-        name=f"\u200b\n{question[:250]}",
+        name="\u200b",
         value=options_text,
         inline=False,
     )

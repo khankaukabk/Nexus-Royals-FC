@@ -274,6 +274,15 @@ def render_week_embed(
         [r["name"] for r in responses.values() if r.get("unavailable")],
         key=lambda s: s.lower(),
     )
+    note_items: List[str] = []
+    for r in responses.values():
+        nt = " ".join(str(r.get("note", "") or "").split()).strip()
+        if nt:
+            note_items.append(f"**{r.get('name', 'Player')}:** {nt}")
+    if note_items:
+        lines.append("────────────────")
+        lines.append("**Notes:** " + " · ".join(note_items))
+
     if unavail_names:
         lines.append("────────────────")
         lines.append(f"**Not Available ({len(unavail_names)}):** {', '.join(unavail_names)}")
@@ -417,6 +426,30 @@ class ReminderListManagerView(discord.ui.View):
 # SHARED MOBILE & DESKTOP PICKER BASE (LATE / SUB ONLY + TIME RANGE DROPDOWN)
 # ==============================================================================
 
+
+class AvailabilityNoteModal(discord.ui.Modal, title="Availability Note / Comment"):
+    note_input = discord.ui.TextInput(
+        label="Comment about lateness or availability",
+        placeholder="e.g., Running 30m late on Wed, sub only Fri, off Sun",
+        style=discord.TextStyle.paragraph,
+        required=False,
+        max_length=240,
+    )
+
+    def __init__(self, picker: "_BaseAvailabilityPickerView"):
+        super().__init__()
+        self.picker = picker
+        if picker.note:
+            self.note_input.default = picker.note
+
+    async def on_submit(self, interaction: discord.Interaction):
+        cleaned = " ".join((self.note_input.value or "").split()).strip()
+        self.picker.note = cleaned
+        self.picker.notice = "Note updated — tap Done to save." if cleaned else "Note cleared — tap Done to save."
+        self.picker._build_items()
+        await interaction.response.edit_message(content=self.picker.build_content(), view=self.picker)
+
+
 class _BaseAvailabilityPickerView(discord.ui.View):
     def __init__(self, week_start: str, existing: dict, is_preview: bool = False):
         super().__init__(timeout=600)
@@ -432,13 +465,8 @@ class _BaseAvailabilityPickerView(discord.ui.View):
             for iso, code in existing.get("late_times", {}).items()
             if iso in self.late_days and code in TIME_RANGES
         }
-        for iso in self.late_days:
-            self.late_times.setdefault(iso, "21:30+")
-
         self.unavailable: bool = bool(existing.get("unavailable", False))
-        self.late_panel_open: bool = False
-        self.late_target_days: Set[str] = set()
-        self.default_range: str = DEFAULT_LATE_CODE
+        self.note: str = " ".join(str(existing.get("note", "") or "").split()).strip()
         self.notice: Optional[str] = None
         self._build_items()
 
@@ -449,7 +477,7 @@ class _BaseAvailabilityPickerView(discord.ui.View):
 
         lines: List[str] = [
             f"**{title_prefix}Set Availability ({rng})**",
-            f"Full window: **8:00–11:00 PM EST** (<t:{t_start}:t>–<t:{t_end}:t> your time)",
+            f"Club hours: **8:00–11:00 PM EST** (<t:{t_start}:t>–<t:{t_end}:t> your time)",
         ]
 
         if self.unavailable:
@@ -457,34 +485,22 @@ class _BaseAvailabilityPickerView(discord.ui.View):
         else:
             full_lbls = [short for iso, _, short in self.days_info if iso in self.full_days]
             if full_lbls:
-                lines.append(f"Full (8–11 PM): **{', '.join(full_lbls)}**")
-
-            late_lines: List[str] = []
-            for iso, _, short in self.days_info:
-                if iso in self.late_days:
-                    code = self.late_times.get(iso, "21:30+")
-                    late_lines.append(f"**{short}** ({format_range_with_local(iso, code)})")
-            if late_lines:
-                lines.append("Partial / Late: " + " · ".join(late_lines))
-
-            if not full_lbls and not late_lines:
+                lines.append(f"Available: **{', '.join(full_lbls)}**")
+            else:
                 lines.append("Selected: *None yet*")
+
+        if self.note:
+            lines.append(f"Note: *{self.note}*")
 
         if self.notice:
             lines.append(f"*{self.notice}*")
 
-        if self.late_panel_open:
-            lines.append("Pick **day(s)** and **time range** in the dropdowns below, then tap **Done**.")
-        else:
-            lines.append("*Tap day = Full (Green) · Tap again or **Late / Sub Only** for time range*")
-
+        lines.append("*Tap day buttons to toggle · Use **Add Note** for lateness or details*")
         return "\n".join(lines)
 
     def _day_button_style(self, iso: str) -> discord.ButtonStyle:
         if iso in self.full_days:
             return discord.ButtonStyle.success
-        if iso in self.late_days:
-            return discord.ButtonStyle.primary
         return discord.ButtonStyle.secondary
 
     def _build_items(self) -> None:
@@ -514,14 +530,13 @@ class _BaseAvailabilityPickerView(discord.ui.View):
         btn_same.callback = self._on_copy_last
         self.add_item(btn_same)
 
-        late_active = self.late_panel_open or bool(self.late_days)
-        btn_late = discord.ui.Button(
-            label="Late / Sub Only",
-            style=discord.ButtonStyle.primary if late_active else discord.ButtonStyle.secondary,
+        btn_note = discord.ui.Button(
+            label="Edit Note" if self.note else "Add Note",
+            style=discord.ButtonStyle.primary if self.note else discord.ButtonStyle.secondary,
             row=2,
         )
-        btn_late.callback = self._on_toggle_late_panel
-        self.add_item(btn_late)
+        btn_note.callback = self._on_open_note_modal
+        self.add_item(btn_note)
 
         btn_unavail = discord.ui.Button(
             label="Unavailable",
@@ -535,77 +550,14 @@ class _BaseAvailabilityPickerView(discord.ui.View):
         btn_done.callback = self._on_done
         self.add_item(btn_done)
 
-        if self.late_panel_open:
-            day_opts: List[discord.SelectOption] = []
-            for iso, heading, short in self.days_info:
-                date_part = heading.split(" ", 1)[1]
-                if iso in self.full_days:
-                    desc = "Currently: Full (8–11 PM EST)"
-                elif iso in self.late_days:
-                    desc = f"Currently: {get_range_label(self.late_times.get(iso))}"
-                else:
-                    desc = "Currently: Off"
-                day_opts.append(
-                    discord.SelectOption(
-                        label=f"{short} ({date_part})",
-                        value=iso,
-                        description=desc[:100],
-                        default=(iso in self.late_target_days),
-                    )
-                )
-
-            day_sel = discord.ui.Select(
-                placeholder="1. Pick day(s) for partial / late time...",
-                min_values=1,
-                max_values=7,
-                options=day_opts,
-                row=3,
-            )
-            day_sel.callback = self._on_late_days_select
-            self.add_item(day_sel)
-
-            time_opts = [
-                discord.SelectOption(
-                    label=info["label"],
-                    value=code,
-                    description=info["desc"],
-                    default=(code == self.default_range),
-                )
-                for code, info in TIME_RANGES.items()
-            ]
-            time_sel = discord.ui.Select(
-                placeholder="2. Choose time range (EST)...",
-                min_values=1,
-                max_values=1,
-                options=time_opts,
-                row=4,
-            )
-            time_sel.callback = self._on_time_range_select
-            self.add_item(time_sel)
-
     def _make_day_cb(self, iso: str):
         async def _cb(interaction: discord.Interaction):
             self.notice = None
             self.unavailable = False
-            short = next(s for i, _, s in self.days_info if i == iso)
-
             if iso in self.full_days:
                 self.full_days.remove(iso)
-                self.late_days.add(iso)
-                self.late_times[iso] = self.default_range
-                self.late_target_days = {iso}
-                self.late_panel_open = True
-                self.notice = f"Pick a time range below for **{short}**."
-            elif iso in self.late_days:
-                self.late_days.remove(iso)
-                self.late_times.pop(iso, None)
-                self.late_target_days.discard(iso)
-                if not self.late_days and not self.late_target_days:
-                    self.late_panel_open = False
             else:
                 self.full_days.add(iso)
-                self.late_target_days.discard(iso)
-
             self._build_items()
             await interaction.response.edit_message(content=self.build_content(), view=self)
         return _cb
@@ -613,10 +565,6 @@ class _BaseAvailabilityPickerView(discord.ui.View):
     async def _on_all_week(self, interaction: discord.Interaction):
         self.notice = None
         self.unavailable = False
-        self.late_days.clear()
-        self.late_times.clear()
-        self.late_target_days.clear()
-        self.late_panel_open = False
         if len(self.full_days) == 7:
             self.full_days.clear()
         else:
@@ -624,51 +572,12 @@ class _BaseAvailabilityPickerView(discord.ui.View):
         self._build_items()
         await interaction.response.edit_message(content=self.build_content(), view=self)
 
-    async def _on_toggle_late_panel(self, interaction: discord.Interaction):
-        self.notice = None
-        self.unavailable = False
-        self.late_panel_open = not self.late_panel_open
-        if self.late_panel_open:
-            self.late_target_days = set()
-        self._build_items()
-        await interaction.response.edit_message(content=self.build_content(), view=self)
-
-    async def _on_late_days_select(self, interaction: discord.Interaction):
-        self.unavailable = False
-        chosen = set(interaction.data["values"])
-        self.late_target_days = chosen
-        for iso in chosen:
-            self.full_days.discard(iso)
-            self.late_days.add(iso)
-            self.late_times.setdefault(iso, self.default_range)
-        short_list = ", ".join(s for i, _, s in self.days_info if i in chosen)
-        self.notice = f"Editing **{short_list}** — choose a time range in dropdown 2 below."
-        self._build_items()
-        await interaction.response.edit_message(content=self.build_content(), view=self)
-
-    async def _on_time_range_select(self, interaction: discord.Interaction):
-        self.unavailable = False
-        code = interaction.data["values"][0]
-        self.default_range = code
-        if self.late_target_days:
-            for iso in self.late_target_days:
-                self.full_days.discard(iso)
-                self.late_days.add(iso)
-                self.late_times[iso] = code
-            short_list = ", ".join(s for i, _, s in self.days_info if i in self.late_target_days)
-            self.notice = f"Set **{short_list}** to **{get_range_label(code)}**."
-        else:
-            self.notice = f"Selected **{get_range_label(code)}** — now pick day(s) in dropdown 1 above."
-        self._build_items()
-        await interaction.response.edit_message(content=self.build_content(), view=self)
+    async def _on_open_note_modal(self, interaction: discord.Interaction):
+        await interaction.response.send_modal(AvailabilityNoteModal(self))
 
     async def _on_unavailable(self, interaction: discord.Interaction):
         self.notice = None
         self.full_days.clear()
-        self.late_days.clear()
-        self.late_times.clear()
-        self.late_target_days.clear()
-        self.late_panel_open = False
         self.unavailable = True
         self._build_items()
         await interaction.response.edit_message(content=self.build_content(), view=self)
@@ -875,6 +784,7 @@ class SandboxPickerView(_BaseAvailabilityPickerView):
             "late_days": ordered_late,
             "late_times": saved_times,
             "unavailable": self.unavailable,
+            "note": self.note,
         }
         embed = render_week_embed(
             self.parent_card.week_start,
@@ -962,6 +872,7 @@ class AvailabilityPickerView(_BaseAvailabilityPickerView):
             "late_days": ordered_late,
             "late_times": saved_times,
             "unavailable": self.unavailable,
+            "note": self.note,
             "updated_at": int(time.time()),
         }
         self.cog.save_data()
@@ -1327,7 +1238,7 @@ class AvailabilityCog(commands.Cog):
         sandbox_view = SandboxTestCardView(week_start, interaction.guild, interaction.user)
         embed = render_week_embed(week_start, sandbox_view.sample_responses, interaction.guild, is_test=True)
         await interaction.response.send_message(
-            content="Private preview — tap **Set My Availability** then **Late / Sub Only** to test the time range dropdown:",
+            content="Private preview — tap **Set My Availability** and **Add Note** to test the comment modal:",
             embed=embed,
             view=sandbox_view,
             ephemeral=True,

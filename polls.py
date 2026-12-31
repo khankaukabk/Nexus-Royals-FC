@@ -553,7 +553,7 @@ class PollPublicView(discord.ui.View):
             self.add_item(sel)
             staff_row = 1
         btn_staff = discord.ui.Button(
-            label="Staff",
+            label="Management",
             style=discord.ButtonStyle.secondary,
             custom_id=f"nrfc_poll:{self.poll_id}:staff",
             row=staff_row,
@@ -743,7 +743,7 @@ class PollSandboxPreviewView(discord.ui.View):
             self.add_item(btn)
 
         staff_row = min(len(options), 4)
-        btn_staff = discord.ui.Button(label="Staff", style=discord.ButtonStyle.secondary, row=staff_row)
+        btn_staff = discord.ui.Button(label="Management", style=discord.ButtonStyle.secondary, row=staff_row)
         btn_staff.callback = self._on_staff
         self.add_item(btn_staff)
 

@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import Optional
 
 import discord
 from discord import app_commands
@@ -24,6 +24,16 @@ def _find_channel_mention(guild: Optional[discord.Guild], keyword: str, fallback
     return fallback
 
 
+def _find_role_mention(guild: Optional[discord.Guild], keyword: str, fallback: str) -> str:
+    if not guild:
+        return fallback
+    kw = keyword.lower()
+    for role in guild.roles:
+        if role.name.lower() == kw or kw in role.name.lower():
+            return role.mention
+    return fallback
+
+
 def _find_member_mention(guild: Optional[discord.Guild], keyword: str, fallback: str) -> str:
     if not guild:
         return fallback
@@ -34,137 +44,125 @@ def _find_member_mention(guild: Optional[discord.Guild], keyword: str, fallback:
     return fallback
 
 
-def build_handbook_embeds(guild: Optional[discord.Guild] = None) -> List[discord.Embed]:
-    ch_help = _find_channel_mention(guild, "help-and-support", "**#help-and-support**")
-    ch_chat = _find_channel_mention(guild, "club-chat", "**#club-chat**")
+def build_handbook_embed(guild: Optional[discord.Guild] = None) -> discord.Embed:
+    ch_avail = _find_channel_mention(guild, "weekly-availability", "**#weekly-availability**")
+    ch_sched = _find_channel_mention(guild, "match-schedule", "**#match-schedule**")
     ch_ann = _find_channel_mention(guild, "announcement", "**#announcement**")
-    ch_avail = _find_channel_mention(guild, "availability", "**#availability**")
+    ch_lineup = _find_channel_mention(guild, "starting-lineup", "**#starting-lineup**")
+    ch_chat = _find_channel_mention(guild, "club-chat", "**#club-chat**")
+    r_admin = _find_role_mention(guild, "admin", "**@Admin**")
+    r_trial = _find_role_mention(guild, "trial", "**@Trial**")
     m_zerox = _find_member_mention(guild, "zerox", "**@Zerox | DM**")
-    m_psephyr = _find_member_mention(guild, "psephyr", "**@Psephyr**")
     icon_url = guild.icon.url if (guild and guild.icon) else None
 
-    conduct_lines = [
-        "# Club Charter",
-        "-# Mandatory standards for every Nexus Royals FC member.",
+    lines = [
+        "# Welcome to Nexus Royals FC",
+        "Nexus Royals FC is a proud, championship-winning competitive club competing across top leagues — keeping things balanced, competitive, and welcoming for every player.",
         "",
-        "`01`  **CONDUCT & RESPECT**",
-        "• **Zero Tolerance:** No toxicity, racism, hate speech, or personal attacks — immediate removal.",
-        f"• **Team First:** Leave egos at the door. Use {ch_chat} for discussion and {ch_help} for private matters.",
-        "• **Server Etiquette:** Keep channels SFW and on-topic, no unapproved promo, and respect Management calls.",
+        "### 01 · Competitive Standard & Prizes",
+        "• **Earned Spots:** No starting spot is permanent. Playing time is earned through availability, performance, and team chemistry.",
+        "• **Knockouts & Finals:** From the knockout stages onward, lineups are selected strictly on current form and chemistry — regular rotations may not apply.",
+        f"• **Fairness & Votes:** Standards apply equally with zero favoritism. Promotions, demotions, and replacements are decided by starter votes, with {r_admin} holding final say.",
+        "• **Prize Money:** Cash prizes are split fairly based on official match appearances in that specific league or tournament.",
         "",
-        "`02`  **SCHEDULING & MATCHDAYS**",
-        f"• **Weekly Check-In:** Log availability on time in {ch_avail}. Notes lock after **24h** (updates append).",
-        "• **Match Readiness:** Join voice **15 mins before kickoff** with clear, calm tactical comms.",
+        "### 02 · Matchday Operations",
+        "• **Club Hours:** `8:00 PM – 11:00 PM EST` — warm-up starts at **8:00 PM EST sharp**.",
+        f"• **RSVP & Lineups:** Log weekly availability in {ch_avail} and monitor {ch_sched} & {ch_ann}. Official lineups post in {ch_lineup} and lock at check-in.",
+        f"• **Reserves:** Tap **\"Ready to sub in\"**, post in {ch_chat}, or DM {m_zerox} to step in — perform well when called upon and the starting spot is yours.",
+        f"• **Position Channels & Rotations:** Schedules may be split by mutual agreement or {r_admin} rotation. Use your dedicated position channel (`ST`, `CB`, `GK`, etc.) to share builds, cover shifts, and coordinate depth.",
+        f"• **Advance Notice & Check-Out:** If missing a scheduled day is unavoidable, notify both {ch_chat} and {r_admin} in advance so coverage is arranged, and check out in {ch_chat} before logging off after games.",
         "",
-        "`03`  **ATTENDANCE & 3-STRIKE POLICY**",
-        "• **Advance Notice:** Real life comes first — notify Management early if plans change.",
-        "• **Escalation:** `STRIKE 1` Warning  ·  `STRIKE 2` Rotation / Suspension  ·  `STRIKE 3` Removal",
+        "### 03 · Accountability & Penalties",
+        "• **Losing Your Starting Spot:** Missing RSVP'd days, pulling out in the final hour, or leaving mid-session costs your starting spot.",
+        f"• **Losing Full Access:** Going inactive or ghosting without communication reverts your club role back to {r_trial}.",
+        "• **Permanent Ban:** Leaking club tactics/internal info or playing for another club during our scheduled hours (`8:00 PM – 11:00 PM EST`) results in an immediate, permanent ban.",
+        "",
+        "\u200b",
+        "-# Tap any button below for Trial Player rules, Server Conduct, and detailed tier policies.",
     ]
 
-    embed_conduct = discord.Embed(
-        description="\n".join(conduct_lines),
+    embed = discord.Embed(
+        description="\n".join(lines),
         color=ROYAL_GOLD,
     )
     if icon_url:
-        embed_conduct.set_author(name="NEXUS ROYALS FC  —  CODE OF CONDUCT", icon_url=icon_url)
+        embed.set_author(name="NEXUS ROYALS FC  —  OFFICIAL HANDBOOK", icon_url=icon_url)
     else:
-        embed_conduct.set_author(name="NEXUS ROYALS FC  —  CODE OF CONDUCT")
+        embed.set_author(name="NEXUS ROYALS FC  —  OFFICIAL HANDBOOK")
 
-    tier_lines = [
-        "# Squad Standards",
-        "-# Core expectations by roster tier — scan below or open your full tier guide.",
-        "",
-        "`TIER 01`  **COMPETITIVE SQUAD**",
-        "• Mandatory weekly availability, working mic, and 15-minute pre-match briefing.",
-        "• Starting spots are kept through consistency, tactical discipline, and reliability.",
-        "",
-        "`TIER 02`  **RESERVES & CALL-UPS**",
-        "• Submit weekly availability to stay first in line for matchday call-ups.",
-        "• Dependable attendance and strong session form earn Starting XI promotion.",
-        "",
-        "`TIER 03`  **TRIALIST PATHWAY**",
-        f"• Open a **Tryout** ticket in {ch_help} — channels remain role-restricted during trials.",
-        f"• Watch {ch_ann} & {ch_chat} and contact {m_zerox} or {m_psephyr} to get on the pitch.",
-        "",
-        "\u200b",
-        "-# Open the directory menu below for full role regulations and strike policies.",
-    ]
-
-    embed_tiers = discord.Embed(
-        description="\n".join(tier_lines),
-        color=ROYAL_GOLD,
-    )
-    embed_tiers.set_footer(text="Nexus Royals FC  •  Official Club Handbook", icon_url=icon_url)
-
-    return [embed_conduct, embed_tiers]
-
-
-def build_comp_embed(guild: Optional[discord.Guild] = None) -> discord.Embed:
-    ch_avail = _find_channel_mention(guild, "availability", "**#availability**")
-    ch_sched = _find_channel_mention(guild, "schedule", "**#schedule**")
-    ch_help = _find_channel_mention(guild, "help-and-support", "**#help-and-support**")
-    icon_url = guild.icon.url if (guild and guild.icon) else None
-
-    lines = [
-        "# Competitive Squad",
-        "-# Full regulations for active Starting XI & competitive roster members.",
-        "",
-        "`01`  **WEEKLY AVAILABILITY**",
-        f"• Submit your days in {ch_avail} before the weekly deadline.",
-        "• Notes lock after **24 hours** for transparency — use **Add Follow-Up** if plans change.",
-        "",
-        "`02`  **MATCHDAY COMMITMENT**",
-        f"• Confirm fixtures in {ch_sched} and be in voice **15 minutes prior to kickoff**.",
-        "• Last-minute pullouts disrupt the entire XI and must be reported as early as possible.",
-        "",
-        "`03`  **COMMS & TACTICAL DISCIPLINE**",
-        "• Working microphone required in all competitive matches.",
-        "• Keep comms calm, concise, and tactical — zero mid-match arguing or blaming.",
-        "",
-        "`04`  **ATTENDANCE & STRIKES**",
-        "• `STRIKE 1` — Formal warning & logged attendance note.",
-        "• `STRIKE 2` — Rotation to Reserves / temporary fixture suspension.",
-        "• `STRIKE 3` — Removal from competitive roster (immediate ban for severe misconduct).",
-        f"-# Emergency? Open a private ticket in {ch_help}.",
-    ]
-
-    embed = discord.Embed(description="\n".join(lines), color=ROYAL_GOLD)
-    embed.set_author(name="NEXUS ROYALS FC  —  TIER 01 REGULATIONS", icon_url=icon_url)
-    embed.set_footer(text="Visible only to you  •  Competitive Squad", icon_url=icon_url)
+    embed.set_footer(text="Nexus Royals FC  •  Advantage Royals", icon_url=icon_url)
     return embed
 
 
-def build_reserves_embed(guild: Optional[discord.Guild] = None) -> discord.Embed:
-    ch_avail = _find_channel_mention(guild, "availability", "**#availability**")
-    ch_chat = _find_channel_mention(guild, "club-chat", "**#club-chat**")
+def build_comp_details_embed(guild: Optional[discord.Guild] = None) -> discord.Embed:
+    ch_avail = _find_channel_mention(guild, "weekly-availability", "**#weekly-availability**")
+    ch_lineup = _find_channel_mention(guild, "starting-lineup", "**#starting-lineup**")
     ch_help = _find_channel_mention(guild, "help-and-support", "**#help-and-support**")
+    r_admin = _find_role_mention(guild, "admin", "**@Admin**")
     icon_url = guild.icon.url if (guild and guild.icon) else None
 
     lines = [
-        "# Reserves & Call-Ups",
-        "-# Full regulations for rotational squad depth.",
+        "# Competitive Standard & Prizes",
+        "-# Detailed breakdown for active starters and tournament squads.",
         "",
-        "`01`  **AVAILABILITY & READINESS**",
-        f"• Log your weekly schedule in {ch_avail} just like active starters.",
-        "• Call-up priority goes to Reserves who check in consistently and stay ready around match hours.",
+        "### Earned Starting Spots",
+        f"• Starting roles are never guaranteed on reputation. Every week, selection in {ch_lineup} reflects consistent check-ins in {ch_avail}, on-pitch execution, tactical discipline, and chemistry with the XI.",
+        "• Availability notes lock after **24 hours** for full transparency — use **Add Follow-Up** if your schedule shifts.",
         "",
-        "`02`  **MATCHDAY CALL-UPS**",
-        "• When a starter is absent or late, Reserves step in based on position fit and recent attendance.",
-        "• Once you confirm a call-up, standard matchday punctuality (15m pre-kickoff) applies.",
+        "### Knockout & Finals Protocol",
+        "• Group/league stages balance competitive consistency with squad depth and agreed rotations.",
+        "• Once knockout rounds or finals begin, the strongest in-form lineup with proven chemistry plays to secure the trophy.",
         "",
-        "`03`  **PATH TO STARTING XI**",
-        f"• Strong session performances, composure on the ball, and active presence in {ch_chat} put you first in line for permanent Competitive promotion.",
+        "### Starter Votes & Governance",
+        f"• No inner circles or favoritism. Roster promotions, demotions, and starter replacements are put to confidential starter votes, with {r_admin} holding final sign-off to protect club balance.",
         "",
-        "`04`  **ATTENDANCE & STRIKES**",
-        "• `STRIKE 1` — Formal warning & logged note (for missed confirmed call-ups or silence).",
-        "• `STRIKE 2` — Lowered call-up priority / temporary suspension.",
-        "• `STRIKE 3` — Removal from squad roster.",
-        f"-# Need extended time away? Notify Management in {ch_help}.",
+        "### Prize Money Distribution",
+        "• All cash winnings from leagues or tournaments are divided proportionally by **verified match appearances** recorded during that specific competition.",
+        "",
+        "### Starter Accountability",
+        "• Missing an RSVP'd matchday, pulling out within the final hour, or leaving mid-session forfeits your starting spot immediately.",
+        f"-# Have a genuine emergency? Notify {r_admin} or open a ticket in {ch_help} as early as possible.",
     ]
 
     embed = discord.Embed(description="\n".join(lines), color=ROYAL_GOLD)
-    embed.set_author(name="NEXUS ROYALS FC  —  TIER 02 REGULATIONS", icon_url=icon_url)
-    embed.set_footer(text="Visible only to you  •  Reserves & Call-Ups", icon_url=icon_url)
+    embed.set_author(name="NEXUS ROYALS FC  —  SECTION 01 DETAILS", icon_url=icon_url)
+    embed.set_footer(text="Visible only to you  •  Competitive Standard & Prizes", icon_url=icon_url)
+    return embed
+
+
+def build_matchday_reserves_embed(guild: Optional[discord.Guild] = None) -> discord.Embed:
+    ch_avail = _find_channel_mention(guild, "weekly-availability", "**#weekly-availability**")
+    ch_sched = _find_channel_mention(guild, "match-schedule", "**#match-schedule**")
+    ch_lineup = _find_channel_mention(guild, "starting-lineup", "**#starting-lineup**")
+    ch_chat = _find_channel_mention(guild, "club-chat", "**#club-chat**")
+    r_admin = _find_role_mention(guild, "admin", "**@Admin**")
+    m_zerox = _find_member_mention(guild, "zerox", "**@Zerox | DM**")
+    icon_url = guild.icon.url if (guild and guild.icon) else None
+
+    lines = [
+        "# Matchday & Reserves Guide",
+        "-# Daily flow (8:00 PM – 11:00 PM EST), sub call-ups, and position units.",
+        "",
+        "### Matchday Timeline",
+        "• **8:00 PM EST Sharp:** Warm-up and voice briefing begin. Be in voice and ready before fixtures kick off.",
+        f"• **Lineup Lock:** Check {ch_sched} and {ch_lineup}. Once check-in closes, the matchday XI is locked.",
+        "",
+        "### Reserve Pathway to Starting XI",
+        f"• Log weekly availability in {ch_avail} so Management knows when you can cover.",
+        f"• On matchnights, click **\"Ready to sub in\"**, call availability in {ch_chat}, or DM {m_zerox}.",
+        "• Reserves who step up reliably and deliver strong performances earn direct promotion into the Starting XI.",
+        "",
+        "### Position Channels & Shared Shifts",
+        f"• Use your unit channel (`ST`, `CB`, `GK`, etc.) to coordinate meta builds, split 8–11 PM shifts by mutual agreement, or arrange {r_admin} rotations.",
+        "",
+        "### Advance Notice & Post-Match Check-Out",
+        f"• **Can't make a scheduled night?** Post in {ch_chat} **and** tag/notify {r_admin} well ahead of time so your unit can cover.",
+        f"• **End of Session:** Always check out in {ch_chat} before logging off for the night — never disappear mid-session.",
+    ]
+
+    embed = discord.Embed(description="\n".join(lines), color=ROYAL_GOLD)
+    embed.set_author(name="NEXUS ROYALS FC  —  SECTION 02 DETAILS", icon_url=icon_url)
+    embed.set_footer(text="Visible only to you  •  Matchday & Reserves", icon_url=icon_url)
     return embed
 
 
@@ -172,88 +170,110 @@ def build_trials_embed(guild: Optional[discord.Guild] = None) -> discord.Embed:
     ch_help = _find_channel_mention(guild, "help-and-support", "**#help-and-support**")
     ch_ann = _find_channel_mention(guild, "announcement", "**#announcement**")
     ch_chat = _find_channel_mention(guild, "club-chat", "**#club-chat**")
+    r_trial = _find_role_mention(guild, "trial", "**@Trial**")
     m_zerox = _find_member_mention(guild, "zerox", "**@Zerox | DM**")
     m_psephyr = _find_member_mention(guild, "psephyr", "**@Psephyr**")
     icon_url = guild.icon.url if (guild and guild.icon) else None
 
     lines = [
-        "# Trialist Pathway",
-        "-# Full guide to tryouts, evaluation criteria, and earning a roster spot.",
+        "# Trial Players",
+        "-# Section 04 — How tryouts, pitch access, and full squad promotion work.",
         "",
-        "`01`  **GETTING ACCESS**",
-        f"• Open a **Tryout** ticket in {ch_help} with your primary/secondary positions and timezone.",
-        "• Server channels remain role-restricted until your trial is completed.",
+        "### 01 · Getting Access",
+        f"• Open a **Tryout** ticket in {ch_help} with your primary/secondary positions and availability to get set up.",
+        f"• Internal club channels remain role-restricted under {r_trial} until full membership is earned.",
         "",
-        "`02`  **GETTING ON THE PITCH**",
-        f"• Do not wait for a personal DM invite — watch {ch_ann} and {ch_chat} for trial sessions.",
-        f"• Reach out proactively to {m_zerox} or {m_psephyr} when lineups are forming.",
+        "### 02 · Patience & Multiple Chances",
+        "• Trials are never a single-match judgment — take your time until you feel settled, play your natural game, and stay patient while waiting for a lineup opening.",
+        "• Management evaluates composure, tactical awareness, communication, chemistry, and consistency across sessions.",
         "",
-        "`03`  **EVALUATION CRITERIA**",
-        "• Trials span multiple sessions — take your time and play your natural game.",
-        "• Management assesses **positional discipline, composure, comms, attitude, and reliability**.",
+        "### 03 · Stay Proactive",
+        f"• Do not wait passively for a personal DM invite. Watch {ch_ann} and {ch_chat} around `8:00 PM – 11:00 PM EST` for trial and warm-up sessions.",
+        f"• Reach out directly to {m_zerox} or {m_psephyr} when squads are forming to get on the pitch.",
         "",
-        "`04`  **TRIAL ATTENDANCE & STANDING**",
-        "• `STRIKE 1` — Verbal warning for missing a confirmed trial session without notice.",
-        "• `STRIKE 2` — Trial paused or extended review period.",
-        "• `STRIKE 3` — Trial terminated & removal from server.",
-        f"-# Questions about your trial status? Ask inside your {ch_help} ticket.",
+        "### 04 · Trial Standing & Accountability",
+        "• Communicate early if you commit to a session and cannot make it. Extended inactivity keeps your account restricted, and playing for rival clubs during club hours carries a permanent ban.",
     ]
 
     embed = discord.Embed(description="\n".join(lines), color=ROYAL_GOLD)
-    embed.set_author(name="NEXUS ROYALS FC  —  TIER 03 REGULATIONS", icon_url=icon_url)
+    embed.set_author(name="NEXUS ROYALS FC  —  SECTION 04 · TRIAL PLAYERS", icon_url=icon_url)
     embed.set_footer(text="Visible only to you  •  Trialist Pathway", icon_url=icon_url)
     return embed
 
 
-class TierDirectorySelect(discord.ui.Select):
-    def __init__(self):
-        options = [
-            discord.SelectOption(
-                label="01 · Competitive Squad",
-                value="comp",
-                description="Starter expectations, comms, matchday check-in & strikes",
-            ),
-            discord.SelectOption(
-                label="02 · Reserves & Call-Ups",
-                value="reserves",
-                description="Call-up priority, readiness & path to the Starting XI",
-            ),
-            discord.SelectOption(
-                label="03 · Trialist Pathway",
-                value="trials",
-                description="Tryout setup, evaluation criteria & trial standing",
-            ),
-        ]
-        super().__init__(
-            placeholder="Inspect full tier regulations…",
-            min_values=1,
-            max_values=1,
-            options=options,
-            custom_id="nrfc_rules:directory",
-            row=0,
-        )
+def build_conduct_embed(guild: Optional[discord.Guild] = None) -> discord.Embed:
+    ch_chat = _find_channel_mention(guild, "club-chat", "**#club-chat**")
+    ch_help = _find_channel_mention(guild, "help-and-support", "**#help-and-support**")
+    r_admin = _find_role_mention(guild, "admin", "**@Admin**")
+    icon_url = guild.icon.url if (guild and guild.icon) else None
 
-    async def callback(self, interaction: discord.Interaction):
-        choice = self.values[0]
-        if choice == "comp":
-            embed = build_comp_embed(interaction.guild)
-        elif choice == "reserves":
-            embed = build_reserves_embed(interaction.guild)
-        else:
-            embed = build_trials_embed(interaction.guild)
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+    lines = [
+        "# Server Conduct & Club Culture",
+        "-# Section 05 — Mandatory behavioral standards for every member.",
+        "",
+        "### 01 · Team First",
+        "• Leave egos at the door — whether starting, rotating, or trialing, every decision is made to help the club win.",
+        f"• Drop questions, tactical ideas, or constructive feedback in {ch_chat}, or open a private ticket in {ch_help} for personal or sensitive issues.",
+        "",
+        "### 02 · Zero Tolerance",
+        "• Strictly no toxicity, personal attacks, mid-game blaming, racism, or hate speech in text channels, voice comms, or in-game chat. Severe violations result in immediate removal.",
+        "",
+        "### 03 · Club Standards & Integrity",
+        f"• Keep all content SFW, post in the appropriate channels, no unapproved self-promotion, and respect {r_admin} decisions.",
+        "• Protect club privacy: leaking tactics, lineups, or internal discussions — or playing for another club during Nexus Royals FC hours (`8:00 PM – 11:00 PM EST`) — results in an immediate, permanent ban.",
+    ]
+
+    embed = discord.Embed(description="\n".join(lines), color=ROYAL_GOLD)
+    embed.set_author(name="NEXUS ROYALS FC  —  SECTION 05 · SERVER CONDUCT", icon_url=icon_url)
+    embed.set_footer(text="Visible only to you  •  Server Conduct", icon_url=icon_url)
+    return embed
 
 
 class ClubHandbookView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
-        self.add_item(TierDirectorySelect())
+
+    @discord.ui.button(
+        label="01 · Competitive & Prizes",
+        style=discord.ButtonStyle.secondary,
+        custom_id="nrfc_rules:comp",
+        row=0,
+    )
+    async def btn_comp(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_message(embed=build_comp_details_embed(interaction.guild), ephemeral=True)
+
+    @discord.ui.button(
+        label="02 · Matchday & Reserves",
+        style=discord.ButtonStyle.secondary,
+        custom_id="nrfc_rules:matchday",
+        row=0,
+    )
+    async def btn_matchday(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_message(embed=build_matchday_reserves_embed(interaction.guild), ephemeral=True)
+
+    @discord.ui.button(
+        label="04 · Trial Players",
+        style=discord.ButtonStyle.secondary,
+        custom_id="nrfc_rules:trials",
+        row=1,
+    )
+    async def btn_trials(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_message(embed=build_trials_embed(interaction.guild), ephemeral=True)
+
+    @discord.ui.button(
+        label="05 · Server Conduct",
+        style=discord.ButtonStyle.secondary,
+        custom_id="nrfc_rules:conduct",
+        row=1,
+    )
+    async def btn_conduct(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_message(embed=build_conduct_embed(interaction.guild), ephemeral=True)
 
 
 class RulesCog(commands.Cog):
     rules_group = app_commands.Group(
         name="rules",
-        description="Preview and publish the interactive Nexus Royals FC Club Handbook",
+        description="Preview and publish the official Nexus Royals FC Club Handbook",
     )
 
     def __init__(self, bot: commands.Bot):
@@ -262,10 +282,10 @@ class RulesCog(commands.Cog):
     async def cog_load(self) -> None:
         self.bot.add_view(ClubHandbookView())
 
-    @rules_group.command(name="preview", description="Preview the 2-card Club Handbook privately")
+    @rules_group.command(name="preview", description="Preview the Club Handbook privately")
     async def rules_preview(self, interaction: discord.Interaction):
         await interaction.response.send_message(
-            embeds=build_handbook_embeds(interaction.guild),
+            embed=build_handbook_embed(interaction.guild),
             view=ClubHandbookView(),
             ephemeral=True,
         )
@@ -286,7 +306,7 @@ class RulesCog(commands.Cog):
             await interaction.response.send_message("Please select a valid text channel.", ephemeral=True)
             return
 
-        await target.send(embeds=build_handbook_embeds(interaction.guild), view=ClubHandbookView())
+        await target.send(embed=build_handbook_embed(interaction.guild), view=ClubHandbookView())
         await interaction.response.send_message(f"Published the Club Handbook in {target.mention}.", ephemeral=True)
 
 

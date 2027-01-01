@@ -57,7 +57,7 @@ def build_handbook_embed(guild: Optional[discord.Guild] = None) -> discord.Embed
 
     lines = [
         "# Nexus Royals FC",
-        "Nexus Royals FC is a proud, championship-winning competitive club competing across top leagues — keeping things balanced, competitive, and welcoming for every player.",
+        "Nexus Royals FC is a proud, **championship-winning competitive club** competing across top leagues — keeping things balanced, competitive, and welcoming for every player.",
         "",
         "### 01 · Competitive Standard & Prizes",
         "• **Earned Spots:** No starting spot is permanent. Playing time is earned through availability, showing up on your committed days, performance, and team chemistry.",
@@ -78,7 +78,7 @@ def build_handbook_embed(guild: Optional[discord.Guild] = None) -> discord.Embed
         "• **Permanent Ban:** Leaking club tactics/internal info or playing for another club during our scheduled hours (`8:00 PM – 11:00 PM EST`) results in an immediate, permanent ban.",
         "",
         "\u200b",
-        "-# Select any button below for full details on Competitive, Matchday, Reserves, Trials, and Server Conduct.",
+        "-# Select a section from the menu below for full details on Competitive, Matchday, Reserves, Trials, and Server Conduct.",
     ]
 
     embed = discord.Embed(description="\n".join(lines), color=ROYAL_GOLD)
@@ -247,54 +247,61 @@ def build_conduct_embed(guild: Optional[discord.Guild] = None) -> discord.Embed:
     return embed
 
 
+class HandbookSectionSelect(discord.ui.Select):
+    def __init__(self):
+        options = [
+            discord.SelectOption(
+                label="01 · Competitive & Prizes",
+                value="comp",
+                description="Earned spots, knockouts, starter votes & prize splits",
+            ),
+            discord.SelectOption(
+                label="02 · Matchday Operations",
+                value="matchday",
+                description="Club hours (8–11 PM EST), lineups, shifts & check-out",
+            ),
+            discord.SelectOption(
+                label="03 · Reserves",
+                value="reserves",
+                description="Comp-ready squad depth, call-ups & Starting XI path",
+            ),
+            discord.SelectOption(
+                label="04 · Trial Players",
+                value="trials",
+                description="Tryout tickets, training days & earning full access",
+            ),
+            discord.SelectOption(
+                label="05 · Server Conduct",
+                value="conduct",
+                description="Team first, zero tolerance, no foul language & privacy",
+            ),
+        ]
+        super().__init__(
+            placeholder="Select a section for full details…",
+            min_values=1,
+            max_values=1,
+            options=options,
+            custom_id="nrfc_rules:section_select",
+            row=0,
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        choice = self.values[0]
+        builders = {
+            "comp": build_comp_details_embed,
+            "matchday": build_matchday_embed,
+            "reserves": build_reserves_embed,
+            "trials": build_trials_embed,
+            "conduct": build_conduct_embed,
+        }
+        builder = builders.get(choice, build_comp_details_embed)
+        await interaction.response.send_message(embed=builder(interaction.guild), ephemeral=True)
+
+
 class ClubHandbookView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
-
-    @discord.ui.button(
-        label="Competitive & Prizes",
-        style=discord.ButtonStyle.secondary,
-        custom_id="nrfc_rules:comp",
-        row=0,
-    )
-    async def btn_comp(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_message(embed=build_comp_details_embed(interaction.guild), ephemeral=True)
-
-    @discord.ui.button(
-        label="Matchday",
-        style=discord.ButtonStyle.secondary,
-        custom_id="nrfc_rules:matchday",
-        row=0,
-    )
-    async def btn_matchday(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_message(embed=build_matchday_embed(interaction.guild), ephemeral=True)
-
-    @discord.ui.button(
-        label="Reserves",
-        style=discord.ButtonStyle.secondary,
-        custom_id="nrfc_rules:reserves",
-        row=1,
-    )
-    async def btn_reserves(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_message(embed=build_reserves_embed(interaction.guild), ephemeral=True)
-
-    @discord.ui.button(
-        label="Trial Players",
-        style=discord.ButtonStyle.secondary,
-        custom_id="nrfc_rules:trials",
-        row=1,
-    )
-    async def btn_trials(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_message(embed=build_trials_embed(interaction.guild), ephemeral=True)
-
-    @discord.ui.button(
-        label="Server Conduct",
-        style=discord.ButtonStyle.secondary,
-        custom_id="nrfc_rules:conduct",
-        row=2,
-    )
-    async def btn_conduct(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_message(embed=build_conduct_embed(interaction.guild), ephemeral=True)
+        self.add_item(HandbookSectionSelect())
 
 
 class RulesCog(commands.Cog):

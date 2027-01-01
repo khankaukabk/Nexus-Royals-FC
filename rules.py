@@ -42,17 +42,17 @@ def build_handbook_embed(guild: Optional[discord.Guild] = None) -> discord.Embed
         "# Club Handbook & Standards",
         "-# Official regulations for all Nexus Royals FC members.",
         "",
-        "### 01 · Team First",
-        f"Leave egos at the door. Share constructive feedback in {ch_chat}, or open a private ticket in {ch_help} for sensitive matters.",
+        "### 01 · Conduct & Respect",
+        f"Leave egos at the door. Zero tolerance for toxicity, personal attacks, racism, or hate speech in text, voice, or in-game. Keep content SFW, use designated channels, and respect Management decisions. Use {ch_chat} for general discussion or {ch_help} for private matters.",
         "",
-        "### 02 · Zero Tolerance",
-        "No toxicity, personal attacks, racism, or hate speech — in text, voice, or in-game. Violations result in immediate removal.",
+        "### 02 · Attendance & Strikes",
+        "Real life always comes first — just communicate early. Unannounced no-shows and repeated lateness are logged by Management and follow a **3-strike escalation** (Warning → Rotation / Suspension → Removal).",
         "",
-        "### 03 · Server Etiquette",
-        "Keep content SFW, use designated channels, no unapproved self-promotion, and respect Management decisions.",
+        "### 03 · Squad Tiers",
+        "**Competitive Squad** — Active starters & matchday XI.\n**Reserves** — Rotational depth & priority call-ups.\n**Trialists** — New prospects under evaluation.",
         "",
         "\u200b",
-        "-# Select your tier below to view your full role expectations.",
+        "-# Select your tier below for full role expectations, attendance rules, and strike policies.",
     ]
 
     embed = discord.Embed(
@@ -73,22 +73,24 @@ def build_handbook_embed(guild: Optional[discord.Guild] = None) -> discord.Embed
 def build_comp_embed(guild: Optional[discord.Guild] = None) -> discord.Embed:
     ch_avail = _find_channel_mention(guild, "weekly-availability", "**#weekly-availability**")
     ch_sched = _find_channel_mention(guild, "match-schedule", "**#match-schedule**")
+    ch_help = _find_channel_mention(guild, "help-and-support", "**#help-and-support**")
 
     lines = [
         "# Competitive Squad",
-        "-# Expectations for active roster starters.",
+        "-# Full expectations & accountability for active roster starters.",
         "",
         "### 01 · Weekly Availability",
         f"Submit your schedule every week in {ch_avail} before the club deadline. If your plans change after submitting, add a follow-up note immediately.",
         "",
         "### 02 · Matchday Commitment",
-        f"Check {ch_sched} and join voice at least **15 minutes before kickoff** for tactical briefing and warmup. Last-minute pullouts hurt the entire XI.",
+        f"Check {ch_sched} and join voice at least **15 minutes before kickoff** for tactical briefing and warmup. Last-minute pullouts impact the entire XI.",
         "",
         "### 03 · Comms & Discipline",
         "Working microphone required for all competitive fixtures. Keep voice calm, clear, and focused on calls — no blaming or arguing mid-match.",
         "",
-        "### 04 · Retaining Your Spot",
-        "Starting places are earned on consistency, tactical discipline, and reliability. Repeated absences or poor attitude may result in rotation to Reserves.",
+        "### 04 · Attendance & Strikes",
+        "Unannounced no-shows or repeated lateness without notice are logged by Management:\n**1st Strike:** Verbal warning & logged note.\n**2nd Strike:** Bench rotation / temporary suspension from competitive fixtures.\n**3rd Strike:** Removal from roster or permanent ban for severe misconduct.\n"
+        f"-# Have an emergency? Notify Management privately via {ch_help}.",
     ]
 
     embed = discord.Embed(description="\n".join(lines), color=ROYAL_GOLD)
@@ -101,10 +103,11 @@ def build_comp_embed(guild: Optional[discord.Guild] = None) -> discord.Embed:
 def build_reserves_embed(guild: Optional[discord.Guild] = None) -> discord.Embed:
     ch_avail = _find_channel_mention(guild, "weekly-availability", "**#weekly-availability**")
     ch_chat = _find_channel_mention(guild, "club-chat", "**#club-chat**")
+    ch_help = _find_channel_mention(guild, "help-and-support", "**#help-and-support**")
 
     lines = [
         "# Reserves & Call-Ups",
-        "-# Expectations for squad depth and rotational players.",
+        "-# Full expectations & accountability for squad depth and rotational players.",
         "",
         "### 01 · Stay Ready",
         f"Log your weekly availability in {ch_avail} just like starters. Management prioritizes reliable Reserves who consistently check in.",
@@ -114,6 +117,10 @@ def build_reserves_embed(guild: Optional[discord.Guild] = None) -> discord.Embed
         "",
         "### 03 · Path to Starting XI",
         f"Strong performances in sessions, clear comms, and dependability put you first in line for permanent Competitive promotion. Stay active in {ch_chat}.",
+        "",
+        "### 04 · Attendance & Strikes",
+        "Accepting a call-up and no-showing, or failing to communicate availability, is logged by Management:\n**1st Strike:** Verbal warning & logged note.\n**2nd Strike:** Lowered call-up priority / temporary suspension.\n**3rd Strike:** Removal from squad or permanent ban for severe misconduct.\n"
+        f"-# Need time away or have an emergency? Open a ticket in {ch_help}.",
     ]
 
     embed = discord.Embed(description="\n".join(lines), color=ROYAL_GOLD)
@@ -132,7 +139,7 @@ def build_trials_embed(guild: Optional[discord.Guild] = None) -> discord.Embed:
 
     lines = [
         "# Trialist Pathway",
-        "-# How tryouts, evaluation, and full access work.",
+        "-# How tryouts, evaluation, and attendance standards work.",
         "",
         "### 01 · Getting Set Up",
         f"Open a **Tryout** ticket in {ch_help} to register your preferred positions and availability. Channels remain role-restricted until full membership is earned.",
@@ -143,41 +150,15 @@ def build_trials_embed(guild: Optional[discord.Guild] = None) -> discord.Embed:
         "### 03 · What We Evaluate",
         "Trials are not a single-game test. Management evaluates **composure, tactical discipline, comms, attitude, and reliability** across multiple sessions.",
         "",
-        "### 04 · Promotion & Feedback",
-        "Stay patient while waiting for an opening. Management will review your trial and follow up privately with feedback or a formal squad offer.",
+        "### 04 · Attendance & Trial Standing",
+        "Reliability is a major part of your evaluation. Always give advance notice if you cannot make a scheduled trial:\n**1st Strike:** Verbal warning & logged note.\n**2nd Strike:** Trial paused or extended review.\n**3rd Strike:** Trial ended & removal from server (immediate removal for misconduct).\n"
+        f"-# Questions or scheduling issues? Reach out in {ch_help}.",
     ]
 
     embed = discord.Embed(description="\n".join(lines), color=ROYAL_GOLD)
     icon_url = guild.icon.url if (guild and guild.icon) else None
     embed.set_author(name="NEXUS ROYALS FC  —  TIER 03", icon_url=icon_url)
     embed.set_footer(text="Only visible to you  •  Trialist Policy", icon_url=icon_url)
-    return embed
-
-
-def build_strikes_embed(guild: Optional[discord.Guild] = None) -> discord.Embed:
-    ch_help = _find_channel_mention(guild, "help-and-support", "**#help-and-support**")
-
-    lines = [
-        "# Attendance & Strikes",
-        "-# Accountability standards across all squads.",
-        "",
-        "### 01 · Advance Notice",
-        "Real life always comes first — just communicate early. Notify Management or update your availability note as soon as you know you cannot make a session.",
-        "",
-        "### 02 · No-Shows & Lateness",
-        "Unannounced no-shows or repeated lateness without notice are logged by Management and directly impact starting selection.",
-        "",
-        "### 03 · Strike Escalation",
-        "**1st Offense:** Verbal warning & logged note.\n**2nd Offense:** Bench rotation / temporary suspension from competitive fixtures.\n**3rd Offense:** Removal from roster or permanent ban for severe misconduct.",
-        "",
-        "### 04 · Appeals & Private Issues",
-        f"If you have an emergency or need to discuss a situation privately, open a ticket in {ch_help}.",
-    ]
-
-    embed = discord.Embed(description="\n".join(lines), color=ROYAL_GOLD)
-    icon_url = guild.icon.url if (guild and guild.icon) else None
-    embed.set_author(name="NEXUS ROYALS FC  —  CONDUCT & STRIKES", icon_url=icon_url)
-    embed.set_footer(text="Only visible to you  •  Accountability Policy", icon_url=icon_url)
     return embed
 
 
@@ -207,19 +188,10 @@ class ClubHandbookView(discord.ui.View):
         label="Trialists",
         style=discord.ButtonStyle.secondary,
         custom_id="nrfc_rules:trials",
-        row=1,
+        row=0,
     )
     async def btn_trials(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_message(embed=build_trials_embed(interaction.guild), ephemeral=True)
-
-    @discord.ui.button(
-        label="Attendance & Strikes",
-        style=discord.ButtonStyle.secondary,
-        custom_id="nrfc_rules:strikes",
-        row=1,
-    )
-    async def btn_strikes(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_message(embed=build_strikes_embed(interaction.guild), ephemeral=True)
 
 
 class RulesCog(commands.Cog):

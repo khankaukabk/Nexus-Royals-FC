@@ -115,7 +115,8 @@ def build_comp_details_embed(guild: Optional[discord.Guild] = None) -> discord.E
         "• All cash winnings from leagues or tournaments are awarded based on **most verified match appearances** recorded during that specific competition.",
         "",
         "### Starter Accountability",
-        "• Missing an RSVP'd matchday, pulling out within the final hour, or leaving mid-session forfeits your starting spot immediately.",
+        "• **Forfeiting Your Spot:** Missing an RSVP'd matchday, pulling out within the final hour, or leaving mid-session forfeits your starting spot immediately.",
+        "",
         f"• **Advance Notice & Check-Out:** If missing a scheduled day is unavoidable, notify both {ch_chat} and {r_admin} in advance for coverage, and check out in {ch_chat} before logging off after games.",
     ]
 
@@ -347,6 +348,38 @@ class RulesCog(commands.Cog):
 
         await target.send(embed=build_handbook_embed(interaction.guild), view=ClubHandbookView())
         await interaction.response.send_message(f"Published the Club Handbook in {target.mention}.", ephemeral=True)
+
+
+    @rules_group.command(name="sync", description="Update the already-posted Club Handbook message in place")
+    @app_commands.describe(channel="Optional channel containing the handbook (defaults to current channel)")
+    async def rules_sync(
+        self,
+        interaction: discord.Interaction,
+        channel: Optional[discord.TextChannel] = None,
+    ):
+        if not _is_admin(interaction.user):
+            await interaction.response.send_message("Only Club Management can sync the handbook.", ephemeral=True)
+            return
+
+        target = channel or interaction.channel
+        if not isinstance(target, (discord.TextChannel, discord.Thread)):
+            await interaction.response.send_message("Please select a valid text channel.", ephemeral=True)
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        updated = False
+        async for msg in target.history(limit=50):
+            if self.bot.user and msg.author.id == self.bot.user.id and msg.embeds:
+                author_name = (msg.embeds[0].author.name or "") if msg.embeds[0].author else ""
+                if "OFFICIAL HANDBOOK" in author_name:
+                    await msg.edit(embed=build_handbook_embed(interaction.guild), view=ClubHandbookView())
+                    updated = True
+                    break
+
+        if updated:
+            await interaction.followup.send(f"Updated the existing Club Handbook in {target.mention} in place.", ephemeral=True)
+        else:
+            await interaction.followup.send(f"Could not find an existing Club Handbook message in {target.mention}.", ephemeral=True)
 
 
 async def setup(bot: commands.Bot):

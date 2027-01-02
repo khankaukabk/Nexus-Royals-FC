@@ -317,7 +317,16 @@ def _extract_league_days(snap_or_cfg: dict, code: str) -> List[Tuple[str, dict, 
 def build_schedule_history_view(cfg: dict) -> Optional[discord.ui.View]:
     history = cfg.get("history") or []
     if not history:
-        return None
+        view = discord.ui.View(timeout=None)
+        btn = discord.ui.Button(
+            label="📂 Past Weeks History (None yet)",
+            style=discord.ButtonStyle.secondary,
+            disabled=True,
+            custom_id="nrfc_sched:history_empty",
+            row=0,
+        )
+        view.add_item(btn)
+        return view
 
     options: List[discord.SelectOption] = []
     for idx, snap in enumerate(history[:25]):
@@ -380,7 +389,16 @@ def build_league_history_view(cfg: dict, code: str) -> Optional[discord.ui.View]
             break
 
     if not options:
-        return None
+        view = discord.ui.View(timeout=None)
+        btn = discord.ui.Button(
+            label=f"📂 Past {code_up} Weeks (None yet)",
+            style=discord.ButtonStyle.secondary,
+            disabled=True,
+            custom_id=f"nrfc_sched:lghist_empty:{code_up}",
+            row=0,
+        )
+        view.add_item(btn)
+        return view
 
     view = discord.ui.View(timeout=None)
     view.add_item(
@@ -1010,7 +1028,7 @@ class ScheduleCog(commands.Cog):
             desc_lines.extend(["", f"Log availability in <#{avail_cid}> early."])
             if offday:
                 desc_lines.append(f"-# {offday}")
-        desc_lines.append("\u200b")
+        desc_lines.extend(["", "\u200b"])
 
         prefix = "📂 ARCHIVED SCHEDULE" if is_archive else "📅 WEEKLY SCHEDULE"
         embed = discord.Embed(
@@ -1132,7 +1150,7 @@ class ScheduleCog(commands.Cog):
 
         for idx, (fname, fval) in enumerate(fields):
             if idx < len(fields) - 1:
-                val = fval[:1020] + "\n\u200b"
+                val = fval[:1014] + "\n\u200b\n"
             else:
                 val = fval[:1024]
             embed.add_field(name=fname, value=val, inline=False)
@@ -1199,12 +1217,12 @@ class ScheduleCog(commands.Cog):
                 nav_bits.append(f"🏟️ **Scoreboard:** {chs['lineup'].mention}")
             lines.extend(["", "  •  ".join(nav_bits)])
 
-        lines.extend(["", "━━━━━━━━━━━━━━"])
+        lines.extend(["", "───────", ""])
 
         if lg_days:
             for idx, (day_name, d, ms) in enumerate(lg_days):
                 if idx > 0:
-                    lines.extend(["", "━━━━━━━━━━━━━━"])
+                    lines.extend(["", "───────", ""])
                 date_part = f", {d['date_label'].upper()}" if d.get("date_label") else ""
                 lines.append(f"### 🗓️ {day_name.upper()}{date_part}")
 
@@ -1238,7 +1256,7 @@ class ScheduleCog(commands.Cog):
                         if note:
                             fix_line += f"\n-# {note}"
                         lines.append(f"{icon} {t_str}\n{fix_line}")
-                        lines.append("")
+                        lines.append("\u200b")
                 else:
                     tbd_text = (d.get("tbd_text") or "Fixtures TBD").strip()
                     tbd_ts = d.get("tbd_timestamp")
@@ -1329,11 +1347,8 @@ class ScheduleCog(commands.Cog):
                     msg = None
 
             if msg is None:
-                kwargs: Dict[str, Any] = {"embed": embed}
-                if view:
-                    kwargs["view"] = view
                 try:
-                    msg = await _send_silent(fix_ch, **kwargs)
+                    msg = await _send_silent(fix_ch, embed=embed, view=view)
                 except Exception as exc:
                     synced_notes.append(f"⚠️ {fix_ch.mention} (`{exc}`)")
                     continue
@@ -1427,10 +1442,7 @@ class ScheduleCog(commands.Cog):
             embed = self.build_league_fixture_embed(cfg, chosen, guild=interaction.guild)
             view = build_league_history_view(cfg, chosen)
 
-        if view:
-            await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
-        else:
-            await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
     @schedule_group.command(name="post", description="Update/post #match-schedule AND auto-sync all individual league #...-fixture channels")
     @app_commands.describe(
@@ -1464,10 +1476,7 @@ class ScheduleCog(commands.Cog):
                 msg = None
 
         if msg is None:
-            kwargs: Dict[str, Any] = {"embed": embed}
-            if view:
-                kwargs["view"] = view
-            msg = await _send_silent(target, **kwargs)
+            msg = await _send_silent(target, embed=embed, view=view)
 
         cfg["channel_id"] = target.id
         cfg["last_message_id"] = msg.id

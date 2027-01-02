@@ -54,10 +54,18 @@ LEAGUE_BOARDS: List[Dict[str, Any]] = [
         "rules_code": "DPL",
     },
     {
+        "code": "NACL-CAS",
+        "title": "NACL CASUAL LEAGUE",
+        "tokens": ("cas", "casual"),
+        "phrases": ("nacl-cas", "nacl cas", "nacl casual", "casual league", "entry league", "champions cup", "ggg cup", "super cup"),
+        "rules_code": "NACL-CAS",
+    },
+    {
         "code": "NACL",
         "title": "NACL PRO LEAGUE",
         "tokens": ("nacl",),
-        "phrases": ("pro west", "pro open", "champions cup", "ggg cup", "super cup"),
+        "exclude_tokens": ("cas", "casual"),
+        "phrases": ("pro west", "pro open", "nacl pro"),
         "rules_code": "NACL",
     },
     {
@@ -414,6 +422,8 @@ class ScheduleCog(commands.Cog):
             ch_low = ch.name.lower()
             cat_low = ch.category.name.lower() if ch.category else ""
             combined_toks = _tokenize(ch_low) | _tokenize(cat_low)
+            if any(ex in combined_toks for ex in board.get("exclude_tokens", ())):
+                return False
             if any(tok in combined_toks for tok in board["tokens"]):
                 return True
             if any(ph in ch_low or ph in cat_low for ph in board["phrases"]):
@@ -843,7 +853,7 @@ class ScheduleCog(commands.Cog):
             if msg is None:
                 kwargs: Dict[str, Any] = {
                     "embed": embed,
-                    "allowed_mentions": discord.AllowedMentions.none(),
+                    "allowed_mentions": discord.AllowedMentions.none(), "silent": True,
                 }
                 if view:
                     kwargs["view"] = view
@@ -908,7 +918,8 @@ class ScheduleCog(commands.Cog):
             app_commands.Choice(name="PCA Fixture Board (#pca-fixture)", value="PCA"),
             app_commands.Choice(name="NAPC Fixture Board (#napc-fixture)", value="NAPC"),
             app_commands.Choice(name="DPL Fixture Board (#dpl-fixture)", value="DPL"),
-            app_commands.Choice(name="NACL Fixture Board (#nacl-fixture)", value="NACL"),
+            app_commands.Choice(name="NACL Pro Fixture Board (#nacl-fixture)", value="NACL"),
+            app_commands.Choice(name="NACL Casual Fixture Board (#nacl-cas-fixture)", value="NACL-CAS"),
             app_commands.Choice(name="NAL Fixture Board (#nal-fixture)", value="NAL"),
         ]
     )
@@ -963,7 +974,7 @@ class ScheduleCog(commands.Cog):
                 msg = None
 
         if msg is None:
-            kwargs: Dict[str, Any] = {"embed": embed, "allowed_mentions": discord.AllowedMentions.none()}
+            kwargs: Dict[str, Any] = {"embed": embed, "allowed_mentions": discord.AllowedMentions.none(), "silent": True}
             if view:
                 kwargs["view"] = view
             msg = await target.send(**kwargs)
@@ -1019,6 +1030,7 @@ class ScheduleCog(commands.Cog):
             app_commands.Choice(name="NAPC", value="NAPC"),
             app_commands.Choice(name="DPL", value="DPL"),
             app_commands.Choice(name="NACL", value="NACL"),
+            app_commands.Choice(name="NACL-CAS", value="NACL-CAS"),
             app_commands.Choice(name="NAL", value="NAL"),
         ]
     )

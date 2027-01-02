@@ -3,7 +3,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 import discord
@@ -48,9 +48,15 @@ def _is_admin(user: discord.abc.User) -> bool:
 def _find_comp_role_mention(guild: Optional[discord.Guild]) -> str:
     if not guild:
         return "**@Comp**"
-    for kw in ("comp player", "comp", "competitive"):
+    exact_names = ("comp", "comp player", "comp players", "competitive")
+    for target in exact_names:
         for role in guild.roles:
-            if kw in role.name.lower():
+            if role.name.strip().lower() == target:
+                return role.mention
+    for kw in ("comp player", "competitive", "comp"):
+        for role in guild.roles:
+            rname = role.name.strip().lower()
+            if rname.startswith(kw) or f" {kw}" in rname:
                 return role.mention
     return "**@Comp**"
 
@@ -170,54 +176,181 @@ def _fmt_est(ts: int) -> str:
     return dt.strftime("%b %d · %I:%M %p EST")
 
 
+def build_mgmt_alert_embed(
+    alert: Dict[str, Any],
+    now_ts: int,
+    in_hours: bool,
+    guild: Optional[discord.Guild],
+    is_sample: bool = False,
+) -> discord.Embed:
+    window_tag = "Club Hours (8–11 PM EST)" if in_hours else "Outside Club Hours"
+    disp = alert.get("display_name")
+    did = alert.get("discord_id")
+    ea_name = alert.get("ea_name", "Unknown")
+    outside = int(alert.get("outside", 1) or 1)
+    g_word = "game" if outside == 1 else "games"
+
+    if disp and did:
+        who_line = f"**{disp}** (<@{did}>)"
+    elif disp:
+        who_line = f"**{disp}**"
+    else:
+        who_line = f"**{ea_name}**"
+
+    heading = "# Outside Games Spotted"
+    lines = [
+        heading,
+        f"-# {_fmt_est(now_ts)}  ·  {window_tag}",
+        "",
+        who_line,
+        f"• **EA Gamertag:** `{ea_name}`",
+        f"• **Spotted:** **`+{outside}` outside {g_word}** (`NRFC: +{alert.get('d_club', 0)}` · `Career: {alert.get('prev_career', 0)} → {alert.get('cur_career', 0)}`)",
+        f"• **Since Baseline:** `{_fmt_est(int(alert.get('since_ts', now_ts)))}`",
+    ]
+    if alert.get("rival_hit"):
+        lines.append(f"• **Matched Club:** {alert['rival_hit']}")
+
+    lines.extend(
+        [
+            "",
+            "-# Sent privately to Management only. Use the buttons below if you choose to warn main chat.",
+        ]
+    )
+
+    embed = discord.Embed(description="\n".join(lines), color=ALERT_RED)
+    icon_url = guild.icon.url if (guild and guild.icon) else None
+    author_title = (
+        "NEXUS ROYALS FC  —  INTEGRITY ALERT (SAMPLE)"
+        if is_sample
+        else "NEXUS ROYALS FC  —  INTEGRITY ALERT"
+    )
+    footer_text = (
+        "Sample Preview  •  Nothing posted to any channel"
+        if is_sample
+        else "Management Only  •  Manual Main-Chat Control"
+    )
+    embed.set_author(name=author_title, icon_url=icon_url)
+    embed.set_footer(text=footer_text, icon_url=icon_url)
+    return embed
+
+
 def build_public_warning(
     entries: List[Dict[str, Any]],
     guild: Optional[discord.Guild],
-) -> tuple[str, discord.Embed]:
+) -> Tuple[str, discord.Embed]:
     comp_ping = _find_comp_role_mention(guild)
-    lines = ["# Club Integrity Warning", ""]
+    lines = ["# Club Integrity Notice", ""]
 
     for item in entries:
         ea_name = item.get("ea_name") or "Player"
         disp = item.get("display_name")
         games = int(item.get("games", 1) or 1)
         g_word = "game" if games == 1 else "games"
-        who = f"**{ea_name}** ({disp})" if (disp and disp.lower() != ea_name.lower()) else f"**{ea_name}**"
-        lines.append(f"• {who} has been spotted playing for another club (**{games} {g_word}**).")
+        who = (
+            f"**{ea_name}** (`{disp}`)"
+            if (disp and disp.lower() != ea_name.lower())
+            else f"**{ea_name}**"
+        )
+        if len(entries) == 1:
+            lines.append(f"{who} has been spotted playing for another club (**{games} {g_word}**).")
+        else:
+            lines.append(f"• {who} has been spotted playing for another club (**{games} {g_word}**).")
 
     lines.extend(
         [
             "",
-            "Full reports have been sent to **Management** for full review.",
+            "Full reports were sent to **Management** for full review.",
             "",
-            "-# Reminder: Playing for another club during Nexus Royals FC hours (`8:00 PM – 11:00 PM EST`) is strictly prohibited and carries an immediate, permanent ban.",
+            "-# Playing for another club during Nexus Royals FC hours (8:00 PM – 11:00 PM EST) is strictly prohibited and carries an immediate, permanent ban.",
         ]
     )
 
     embed = discord.Embed(description="\n".join(lines), color=ALERT_RED)
     icon_url = guild.icon.url if (guild and guild.icon) else None
     embed.set_author(name="NEXUS ROYALS FC  —  MANAGEMENT NOTICE", icon_url=icon_url)
-    embed.set_footer(text="Nexus Royals FC  •  Club Integrity", icon_url=icon_url)
+    embed.set_footer(text="Nexus Royals FC  •  Official Warning", icon_url=icon_url)
     return comp_ping, embed
 
 
-def build_alert_action_view(alert_id: str, sent: bool = False, include_preview: bool = True) -> discord.ui.View:
+def build_mgmt_action_view(alert_id: str) -> discord.ui.View:
     view = discord.ui.View(timeout=None)
-    if include_preview:
-        view.add_item(
-            discord.ui.Button(
-                label="Preview Main Chat Warning",
-                style=discord.ButtonStyle.secondary,
-                custom_id=f"nrfc_warn:preview:{alert_id}",
-                row=0,
-            )
-        )
     view.add_item(
         discord.ui.Button(
-            label="Sent to Main Chat" if sent else "Send Warning to Main Chat",
-            style=discord.ButtonStyle.secondary if sent else discord.ButtonStyle.danger,
-            custom_id=f"nrfc_warn:send:{alert_id}",
-            disabled=sent,
+            label="Preview",
+            style=discord.ButtonStyle.secondary,
+            custom_id=f"nrfc_warn:preview:{alert_id}",
+            row=0,
+        )
+    )
+    view.add_item(
+        discord.ui.Button(
+            label="Send to Main",
+            style=discord.ButtonStyle.danger,
+            custom_id=f"nrfc_warn:prompt:{alert_id}",
+            row=0,
+        )
+    )
+    view.add_item(
+        discord.ui.Button(
+            label="Dismiss",
+            style=discord.ButtonStyle.secondary,
+            custom_id=f"nrfc_warn:dismiss:{alert_id}",
+            row=0,
+        )
+    )
+    return view
+
+
+def build_confirm_post_view(alert_id: str) -> discord.ui.View:
+    view = discord.ui.View(timeout=None)
+    view.add_item(
+        discord.ui.Button(
+            label="Confirm & Post to Main Chat",
+            style=discord.ButtonStyle.danger,
+            custom_id=f"nrfc_warn:confirm:{alert_id}",
+            row=0,
+        )
+    )
+    return view
+
+
+def build_mgmt_status_view(status_label: str) -> discord.ui.View:
+    view = discord.ui.View(timeout=None)
+    view.add_item(
+        discord.ui.Button(
+            label=status_label[:80],
+            style=discord.ButtonStyle.secondary,
+            custom_id="nrfc_warn:done:locked",
+            disabled=True,
+            row=0,
+        )
+    )
+    return view
+
+
+def build_sample_preview_view() -> discord.ui.View:
+    view = discord.ui.View(timeout=300)
+    view.add_item(
+        discord.ui.Button(
+            label="Preview",
+            style=discord.ButtonStyle.secondary,
+            custom_id="nrfc_warn:sample_preview:0",
+            row=0,
+        )
+    )
+    view.add_item(
+        discord.ui.Button(
+            label="Send to Main",
+            style=discord.ButtonStyle.danger,
+            custom_id="nrfc_warn:sample_prompt:0",
+            row=0,
+        )
+    )
+    view.add_item(
+        discord.ui.Button(
+            label="Dismiss",
+            style=discord.ButtonStyle.secondary,
+            custom_id="nrfc_warn:sample_dismiss:0",
             row=0,
         )
     )
@@ -238,12 +371,12 @@ class IntegrityCog(commands.Cog):
 
     def _load_config(self) -> Dict[str, Any]:
         default = {
-            "tracked": {},        # lower_ea_name -> {ea_name, display_name, discord_id}
-            "baselines": {},      # lower_ea_name -> {name, club_games, career_games, updated_ts}
+            "tracked": {},         # lower_ea_name -> {ea_name, display_name, discord_id}
+            "baselines": {},       # lower_ea_name -> {name, club_games, career_games, updated_ts}
             "alert_channel_id": None,
             "main_channel_id": None,
             "mode": "club_hours",  # "club_hours" or "always"
-            "pending_alerts": {},  # alert_id -> {entries: [...], sent: bool, created_ts: int}
+            "pending_alerts": {},  # alert_id -> {entries, sent, dismissed, created_ts, mgmt_channel_id, mgmt_message_id}
         }
         if CONFIG_FILE.exists():
             try:
@@ -257,10 +390,9 @@ class IntegrityCog(commands.Cog):
         return default
 
     def _save_config(self) -> None:
-        # Keep pending_alerts bounded to the 50 most recent records
         pending = self.config.get("pending_alerts", {})
-        if len(pending) > 50:
-            ordered = sorted(pending.items(), key=lambda kv: kv[1].get("created_ts", 0), reverse=True)[:50]
+        if len(pending) > 60:
+            ordered = sorted(pending.items(), key=lambda kv: kv[1].get("created_ts", 0), reverse=True)[:60]
             self.config["pending_alerts"] = dict(ordered)
         CONFIG_FILE.write_text(json.dumps(self.config, indent=2), encoding="utf-8")
 
@@ -269,7 +401,10 @@ class IntegrityCog(commands.Cog):
         self.config.setdefault("pending_alerts", {})[alert_id] = {
             "entries": entries,
             "sent": False,
+            "dismissed": False,
             "created_ts": int(datetime.now(timezone.utc).timestamp()),
+            "mgmt_channel_id": None,
+            "mgmt_message_id": None,
         }
         self._save_config()
         return alert_id
@@ -318,7 +453,7 @@ class IntegrityCog(commands.Cog):
             return
 
         if not _is_admin(interaction.user):
-            await interaction.response.send_message("Only Management can use this action.", ephemeral=True)
+            await interaction.response.send_message("Management only.", ephemeral=True)
             return
 
         parts = cid.split(":")
@@ -326,57 +461,133 @@ class IntegrityCog(commands.Cog):
             return
         action, alert_id = parts[1], parts[2]
 
-        record = self.config.get("pending_alerts", {}).get(alert_id)
-        if not record:
-            await interaction.response.send_message("This alert record has expired. Use `/watch warn` to send a manual warning.", ephemeral=True)
+        main_ch = self._resolve_main_channel(interaction.guild) if interaction.guild else None
+        target_label = main_ch.mention if main_ch else "**Not set (run `/watch mainchannel`)**"
+
+        # Safe sample handlers for /watch preview
+        if action in ("sample_preview", "sample_prompt", "sample_dismiss"):
+            comp_ping, warn_embed = build_public_warning(
+                [{"ea_name": "kayycfc", "display_name": "Kay | CAM", "games": 4}],
+                interaction.guild,
+            )
+            if action == "sample_preview":
+                await interaction.response.send_message(
+                    content=f"**Sample Main Chat Preview** — Target: {target_label} · Will ping: {comp_ping}",
+                    embed=warn_embed,
+                    ephemeral=True,
+                )
+            elif action == "sample_prompt":
+                await interaction.response.send_message(
+                    content=(
+                        f"**Sample Confirmation Step** — On a live alert, tapping **Send to Main** opens this private confirmation "
+                        f"with a **Confirm & Post to Main Chat** button (target: {target_label}, pings {comp_ping}). Nothing was posted."
+                    ),
+                    embed=warn_embed,
+                    ephemeral=True,
+                )
+            else:
+                await interaction.response.send_message(
+                    "Sample Dismiss — on a live alert, this locks the Management card as `Dismissed` so nobody posts it accidentally.",
+                    ephemeral=True,
+                )
             return
 
-        main_ch = self._resolve_main_channel(interaction.guild) if interaction.guild else None
+        record = self.config.get("pending_alerts", {}).get(alert_id)
+        if not record:
+            await interaction.response.send_message(
+                "This alert record expired. Use `/watch warn` to preview and send a manual warning.",
+                ephemeral=True,
+            )
+            return
+
         comp_ping, warn_embed = build_public_warning(record["entries"], interaction.guild)
 
         if action == "preview":
-            target_label = main_ch.mention if main_ch else "**Not set (run `/watch mainchannel`)**"
             await interaction.response.send_message(
-                content=f"**Preview of Main Chat Warning** (target: {target_label})\nWill ping: {comp_ping}",
+                content=f"**Main Chat Preview** — Target: {target_label} · Will ping: {comp_ping}",
                 embed=warn_embed,
                 ephemeral=True,
             )
             return
 
-        if action == "send":
+        if action == "dismiss":
             if record.get("sent"):
-                await interaction.response.send_message("This warning has already been posted to main chat.", ephemeral=True)
+                await interaction.response.send_message("This warning was already posted to main chat.", ephemeral=True)
                 return
-            if not main_ch:
+            record["dismissed"] = True
+            record["acted_by"] = interaction.user.display_name
+            self._save_config()
+            await interaction.response.edit_message(
+                view=build_mgmt_status_view(f"Dismissed by {interaction.user.display_name}")
+            )
+            return
+
+        if action == "prompt":
+            if record.get("sent"):
+                await interaction.response.send_message("This warning was already posted to main chat.", ephemeral=True)
+                return
+            if record.get("dismissed"):
                 await interaction.response.send_message(
-                    "Could not find `#club-chat`. Set your main chat first with `/watch mainchannel`.",
+                    "This alert was marked dismissed. Use `/watch warn` if you still want to issue a warning.",
                     ephemeral=True,
                 )
                 return
+            await interaction.response.send_message(
+                content=(
+                    f"**Ready to Post Warning?**\n"
+                    f"• **Target Channel:** {target_label}\n"
+                    f"• **Role Ping:** {comp_ping}\n"
+                    f"Tap **Confirm & Post to Main Chat** below to publish, or dismiss this message to cancel."
+                ),
+                embed=warn_embed,
+                view=build_confirm_post_view(alert_id),
+                ephemeral=True,
+            )
+            return
 
+        if action == "confirm":
+            if record.get("sent"):
+                await interaction.response.edit_message(
+                    content="This warning was already posted to main chat.",
+                    embed=None,
+                    view=None,
+                )
+                return
+            if not main_ch:
+                await interaction.response.edit_message(
+                    content="Could not find `#club-chat`. Set your main chat channel first with `/watch mainchannel`.",
+                    embed=None,
+                    view=None,
+                )
+                return
+
+            await interaction.response.defer(ephemeral=True)
             await main_ch.send(
                 content=comp_ping,
                 embed=warn_embed,
                 allowed_mentions=discord.AllowedMentions(roles=True, users=False, everyone=False),
             )
             record["sent"] = True
+            record["acted_by"] = interaction.user.display_name
             self._save_config()
 
-            try:
-                if interaction.message and not interaction.message.flags.ephemeral:
-                    await interaction.message.edit(view=build_alert_action_view(alert_id, sent=True))
-                else:
-                    await interaction.response.edit_message(
-                        content=f"Warning posted to {main_ch.mention} (pinged {comp_ping}).",
-                        view=None,
-                    )
-                    return
-            except Exception:
-                pass
+            if interaction.guild and record.get("mgmt_channel_id") and record.get("mgmt_message_id"):
+                m_ch = interaction.guild.get_channel(int(record["mgmt_channel_id"]))
+                if isinstance(m_ch, discord.TextChannel):
+                    try:
+                        m_msg = await m_ch.fetch_message(int(record["mgmt_message_id"]))
+                        await m_msg.edit(
+                            view=build_mgmt_status_view(
+                                f"Posted to #{main_ch.name} by {interaction.user.display_name}"
+                            )
+                        )
+                    except Exception:
+                        pass
 
-            await interaction.response.send_message(
-                f"Warning posted to {main_ch.mention} (pinged {comp_ping}).",
-                ephemeral=True,
+            await interaction.edit_original_response(
+                content=f"Posted warning to {main_ch.mention} (pinged {comp_ping}).",
+                embed=None,
+                view=None,
             )
 
     async def _check_rival_match_hit(self, player_key: str, since_ts: int) -> Optional[str]:
@@ -463,7 +674,7 @@ class IntegrityCog(commands.Cog):
                     {
                         "ea_name": cur["name"],
                         "display_name": meta.get("display_name"),
-                        "label": _format_player_label(meta, cur["name"]),
+                        "discord_id": meta.get("discord_id"),
                         "outside": outside,
                         "d_club": max(d_club, 0),
                         "prev_career": prev.get("career_games", 0),
@@ -491,51 +702,32 @@ class IntegrityCog(commands.Cog):
         if changed:
             self._save_config()
 
-        if alerts:
-            public_entries = [
-                {
-                    "ea_name": a["ea_name"],
-                    "display_name": a["display_name"],
-                    "games": a["outside"],
-                }
-                for a in alerts
-            ]
-            alert_id = self._store_pending_alert(public_entries)
-            view = build_alert_action_view(alert_id, sent=False, include_preview=True)
-
-            window_tag = "DURING CLUB HOURS (8–11 PM EST)" if in_hours else "OUTSIDE CLUB HOURS"
-            lines = [
-                "# Outside Activity Detected",
-                f"-# Detected at **{_fmt_est(now_ts)}** · **{window_tag}**",
-                "",
-            ]
-            for a in alerts:
-                lines.append(
-                    f"• {a['label']} — **`+{a['outside']}` outside game(s)**\n"
-                    f"  -# NRFC: `+{a['d_club']}` · Career: `{a['prev_career']} → {a['cur_career']}` (since `{_fmt_est(a['since_ts'])}`)"
-                )
-                if a["rival_hit"]:
-                    lines.append(f"  -# Matched Rival Club: {a['rival_hit']}")
-
-            lines.extend(
-                [
-                    "",
-                    "-# Use the buttons below to preview or post an `@Comp` warning to main chat.",
-                ]
-            )
-
+        # Post privately to Management channel ONLY (one card per player with manual action buttons)
+        for a in alerts:
             for guild in self.bot.guilds:
                 ch = self._resolve_alert_channel(guild)
                 if not ch:
                     continue
-                embed = discord.Embed(description="\n".join(lines), color=ALERT_RED)
-                icon_url = guild.icon.url if guild.icon else None
-                embed.set_author(name="NEXUS ROYALS FC  —  INSTANT INTEGRITY ALERT", icon_url=icon_url)
-                embed.set_footer(text="Management Confidential  •  Live 5-Min Monitor", icon_url=icon_url)
+                alert_id = self._store_pending_alert(
+                    [
+                        {
+                            "ea_name": a["ea_name"],
+                            "display_name": a["display_name"],
+                            "games": a["outside"],
+                        }
+                    ]
+                )
+                embed = build_mgmt_alert_embed(a, now_ts, in_hours, guild, is_sample=False)
+                view = build_mgmt_action_view(alert_id)
                 try:
-                    await ch.send(embed=embed, view=view)
+                    sent_msg = await ch.send(embed=embed, view=view)
+                    rec = self.config.get("pending_alerts", {}).get(alert_id)
+                    if rec is not None:
+                        rec["mgmt_channel_id"] = str(ch.id)
+                        rec["mgmt_message_id"] = str(sent_msg.id)
+                        self._save_config()
                 except Exception as exc:
-                    print(f"[WatchPlayer] Failed sending alert to {ch.name}: {exc}")
+                    print(f"[WatchPlayer] Failed sending Management alert to {ch.name}: {exc}")
 
     @live_monitor.before_loop
     async def before_live_monitor(self) -> None:
@@ -562,7 +754,7 @@ class IntegrityCog(commands.Cog):
                 choices.append(app_commands.Choice(name=label[:100], value=ea))
         return choices[:25]
 
-    @watch_group.command(name="preview", description="Preview how Management Alerts and Main Chat @Comp Warnings look")
+    @watch_group.command(name="preview", description="Test how the Management Alert card and manual Main Chat buttons work")
     async def watch_preview(self, interaction: discord.Interaction):
         if not _is_admin(interaction.user):
             await interaction.response.send_message("Management only.", ephemeral=True)
@@ -571,33 +763,34 @@ class IntegrityCog(commands.Cog):
         guild = interaction.guild
         alert_ch = self._resolve_alert_channel(guild) if guild else None
         main_ch = self._resolve_main_channel(guild) if guild else None
-        comp_ping, warn_embed = build_public_warning(
-            [{"ea_name": "kayycfc", "display_name": "Kay | CAM", "games": 4}],
-            guild,
-        )
-
         now_ts = int(datetime.now(timezone.utc).timestamp())
-        mgmt_lines = [
-            "# Outside Activity Detected *(Sample Preview)*",
-            f"-# Detected at **{_fmt_est(now_ts)}** · **DURING CLUB HOURS (8–11 PM EST)**",
-            "",
-            "• **Kay | CAM** · EA: `kayycfc` — **`+4` outside game(s)**",
-            "  -# NRFC: `+0` · Career: `501 → 505`",
-            "",
-            f"-# Management Alert Channel: {alert_ch.mention if alert_ch else '**Not Set**'} · Main Warning Channel: {main_ch.mention if main_ch else '**Not Set**'}",
-        ]
-        mgmt_embed = discord.Embed(description="\n".join(mgmt_lines), color=ALERT_RED)
-        icon_url = guild.icon.url if (guild and guild.icon) else None
-        mgmt_embed.set_author(name="NEXUS ROYALS FC  —  INSTANT INTEGRITY ALERT (PREVIEW)", icon_url=icon_url)
-        mgmt_embed.set_footer(text="Sample only — nothing was posted to any channel", icon_url=icon_url)
+
+        sample_alert = {
+            "ea_name": "kayycfc",
+            "display_name": "Kay | CAM",
+            "discord_id": "1367987144320090296",
+            "outside": 4,
+            "d_club": 0,
+            "prev_career": 501,
+            "cur_career": 505,
+            "since_ts": now_ts - 3600,
+            "rival_hit": None,
+        }
+        mgmt_embed = build_mgmt_alert_embed(sample_alert, now_ts, True, guild, is_sample=True)
 
         await interaction.response.send_message(
-            content=f"**1. What Management Sees** (with `Preview` & `Send Warning to Main Chat` buttons)  ·  **2. What Main Chat Sees** (pings {comp_ping}):",
-            embeds=[mgmt_embed, warn_embed],
+            content=(
+                f"**Management Alert Card Preview**\n"
+                f"-# Auto-posts ONLY to: {alert_ch.mention if alert_ch else '**Not Set**'}  ·  "
+                f"Button target: {main_ch.mention if main_ch else '**Not Set**'}\n"
+                f"-# Tap **Preview** or **Send to Main** below to test the exact button flow safely:"
+            ),
+            embed=mgmt_embed,
+            view=build_sample_preview_view(),
             ephemeral=True,
         )
 
-    @watch_group.command(name="warn", description="Preview and optionally send a Main Chat @Comp warning for a player")
+    @watch_group.command(name="warn", description="Preview and manually post a Main Chat @Comp warning for a player")
     @app_commands.describe(
         gamertag="Player's EA gamertag",
         games="Number of outside games spotted",
@@ -626,9 +819,12 @@ class IntegrityCog(commands.Cog):
         target_label = main_ch.mention if main_ch else "**Not set (run `/watch mainchannel`)**"
 
         await interaction.response.send_message(
-            content=f"**Warning Preview** — Target: {target_label} · Will ping: {comp_ping}\nClick **Send Warning to Main Chat** below to publish, or dismiss to cancel.",
+            content=(
+                f"**Warning Preview** — Target: {target_label} · Will ping: {comp_ping}\n"
+                f"Tap **Confirm & Post to Main Chat** below to publish, or dismiss this message to cancel."
+            ),
             embed=warn_embed,
-            view=build_alert_action_view(alert_id, sent=False, include_preview=False),
+            view=build_confirm_post_view(alert_id),
             ephemeral=True,
         )
 
@@ -690,7 +886,7 @@ class IntegrityCog(commands.Cog):
         ch_note = alert_ch.mention if alert_ch else "**not set yet** (run `/watch channel`)"
         await interaction.followup.send(
             f"Now tracking {_format_player_label(entry, hit['name'])} (`NRFC: {hit['club_games']}` · `Career: {hit['career_games']}`).\n"
-            f"Instant alerts will be sent to {ch_note} the moment outside games are detected.",
+            f"Private Management alerts go to {ch_note}.",
             ephemeral=True,
         )
 
@@ -741,9 +937,10 @@ class IntegrityCog(commands.Cog):
             pass
 
         lines = [
-            f"# Tracked Starters Watchlist ({len(tracked)})",
-            f"-# Management Alerts: {alert_ch.mention if alert_ch else '**Not Set**'}  ·  Main Chat Warnings: {main_ch.mention if main_ch else '**Not Set**'}",
-            f"-# Mode: {mode_label}",
+            f"# Tracked Starters ({len(tracked)})",
+            f"-# Auto Alerts (Management Only): {alert_ch.mention if alert_ch else '**Not Set**'}",
+            f"-# Manual Button Target (Main Chat): {main_ch.mention if main_ch else '**Not Set**'}",
+            f"-# Schedule: {mode_label}",
             "",
         ]
         if not tracked:
@@ -762,10 +959,10 @@ class IntegrityCog(commands.Cog):
         embed = discord.Embed(description="\n".join(lines)[:4000], color=ROYAL_GOLD)
         icon_url = interaction.guild.icon.url if (interaction.guild and interaction.guild.icon) else None
         embed.set_author(name="NEXUS ROYALS FC  —  ROSTER INTEGRITY", icon_url=icon_url)
-        embed.set_footer(text="Checks EA every 5 minutes automatically", icon_url=icon_url)
+        embed.set_footer(text="Checks EA every 5 minutes  •  Main chat is manual button-only", icon_url=icon_url)
         await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @watch_group.command(name="channel", description="Set the Management channel where instant alerts are sent")
+    @watch_group.command(name="channel", description="Set the Management channel where automatic alerts are sent")
     @app_commands.describe(channel="Private Management / Admin channel for alerts")
     async def watch_channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
         if not _is_admin(interaction.user):
@@ -774,11 +971,11 @@ class IntegrityCog(commands.Cog):
         self.config["alert_channel_id"] = str(channel.id)
         self._save_config()
         await interaction.response.send_message(
-            f"Instant integrity alerts will now be sent to {channel.mention}.",
+            f"Automatic Management alerts set to {channel.mention}.",
             ephemeral=True,
         )
 
-    @watch_group.command(name="mainchannel", description="Set the main chat channel where @Comp warnings are posted")
+    @watch_group.command(name="mainchannel", description="Set the main chat channel used when clicking Send to Main")
     @app_commands.describe(channel="Main club chat channel (e.g., #club-chat)")
     async def watch_mainchannel(self, interaction: discord.Interaction, channel: discord.TextChannel):
         if not _is_admin(interaction.user):
@@ -787,11 +984,11 @@ class IntegrityCog(commands.Cog):
         self.config["main_channel_id"] = str(channel.id)
         self._save_config()
         await interaction.response.send_message(
-            f"Main chat `@Comp` warnings will now post to {channel.mention}.",
+            f"Manual **Send to Main** button target set to {channel.mention}.",
             ephemeral=True,
         )
 
-    @watch_group.command(name="mode", description="Choose whether instant alerts fire only during 8–11 PM EST or 24/7")
+    @watch_group.command(name="mode", description="Choose whether alerts fire during 8–11 PM EST or 24/7")
     @app_commands.choices(
         schedule=[
             app_commands.Choice(name="Club Hours Only (8:00 PM – 11:00 PM EST)", value="club_hours"),
@@ -849,7 +1046,7 @@ class IntegrityCog(commands.Cog):
                 clean.append(f"`{meta.get('display_name') or cur['name']}`")
 
         lines = [
-            "# Live Tracked Players Check",
+            "# Live Tracked Check",
             f"-# Checked at **{_fmt_est(now_ts)}**",
             "",
         ]
@@ -890,7 +1087,7 @@ class IntegrityCog(commands.Cog):
             return
 
         lines = [
-            f"# Club Cross-Check: {club_name}",
+            f"# Club Scan: {club_name}",
             "-# Comparing suspected club(s) against active Nexus Royals FC gamertags.",
             "",
         ]
@@ -922,7 +1119,7 @@ class IntegrityCog(commands.Cog):
                     for pdata in p_map.values():
                         pname = pdata.get("playername") or pdata.get("name") or ""
                         if pname.lower() in nrfc_roster:
-                            flag = " · **DURING 8–11 PM EST**" if _in_club_hours_ts(mts) else ""
+                            flag = " · **8–11 PM EST**" if _in_club_hours_ts(mts) else ""
                             mtype = m.get("_matchType", "match").replace("Match", "").title()
                             match_hits.append(f"  ◦ **{pname}** — `{_fmt_est(mts)}` ({mtype}){flag}")
             except Exception:

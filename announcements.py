@@ -138,15 +138,15 @@ def _default_format_block(event_type: str) -> str:
     return ""
 
 
-def _compute_warmup_display(warmup_str: str, matches: List[Dict[str, Any]]) -> str:
+def _compute_warmup_display(
+    warmup_str: str,
+    matches: List[Dict[str, Any]],
+    day_name: str = "",
+) -> str:
     cleaned = (warmup_str or "").strip()
-    valid_ts = sorted(int(m["timestamp"]) for m in matches if m.get("timestamp"))
     if not cleaned:
-        if valid_ts:
-            w_ts = valid_ts[0] - 1800
-            w_lbl = datetime.fromtimestamp(w_ts, tz=EST_TZ).strftime("%I:%M %p EST").lstrip("0")
-            return f"**{w_lbl}** • <t:{w_ts}:t> (<t:{w_ts}:R>)"
-        return "**8:00 PM EST**"
+        cleaned = "7:30 PM EST" if day_name.strip().lower() == "sunday" else "8:00 PM EST"
+    valid_ts = sorted(int(m["timestamp"]) for m in matches if m.get("timestamp"))
 
     if valid_ts:
         base_dt = datetime.fromtimestamp(valid_ts[0], tz=EST_TZ)
@@ -388,7 +388,7 @@ class AnnounceEditModal(discord.ui.Modal, title="Edit Matchday Announcement"):
         d = self.parent_view.draft
         d["intro"] = self.intro_input.value.strip()
         d["warmup_raw"] = (self.warmup_input.value or "").strip()
-        d["warmup_display"] = _compute_warmup_display(d["warmup_raw"], d.get("matches", []))
+        d["warmup_display"] = _compute_warmup_display(d["warmup_raw"], d.get("matches", []), d.get("day_name", ""))
         d["format_block"] = (self.format_input.value or "").strip()
 
         embed = build_announcement_embed(d, interaction.guild, is_preview=True)
@@ -620,7 +620,7 @@ class AnnouncementsCog(commands.Cog):
     @app_commands.describe(
         day="Matchday to pull from schedule (defaults to today in EST)",
         event_type="Regular Season, Playoffs, or Final layout",
-        warmup="Optional warm-up time in EST (defaults to 30 mins before Game 1)",
+        warmup="Optional warm-up override (defaults to 8:00 PM EST; 7:30 PM EST on Sunday)",
         channel="Optional announcements channel override",
     )
     @app_commands.choices(
@@ -714,7 +714,7 @@ class AnnouncementsCog(commands.Cog):
             "schedule_channel_id": sched_cfg.get("channel_id"),
             "availability_channel_id": sched_cfg.get("availability_channel_id", DEFAULT_AVAILABILITY_CHANNEL_ID),
             "warmup_raw": warmup_raw,
-            "warmup_display": _compute_warmup_display(warmup_raw, matches),
+            "warmup_display": _compute_warmup_display(warmup_raw, matches, chosen_day),
             "intro": _default_intro(
                 chosen_day,
                 league_name,

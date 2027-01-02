@@ -37,7 +37,7 @@ async def on_ready():
     if not getattr(bot, "_dashboard_loaded", False):
         bot._dashboard_loaded = True
         await bot.load_extension("dashboard")
-        for _ext in ("streams", "proclubs", "integrity"):
+        for _ext in ("streams", "proclubs", "watchplayer"):
             if _ext not in bot.extensions:
                 try:
                     await bot.load_extension(_ext)

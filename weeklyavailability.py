@@ -221,6 +221,7 @@ def render_week_embed(
     responses: Dict[str, dict],
     guild: Optional[discord.Guild] = None,
     is_test: bool = False,
+    is_archive: bool = False,
 ) -> discord.Embed:
     rng = format_week_range(week_start)
     t_start, t_end, _ = get_club_hours_timestamps(week_start)
@@ -291,7 +292,7 @@ def render_week_embed(
     if len(desc) > 4000:
         desc = desc[:3980].rstrip() + "\n…*(truncated)*"
 
-    title_prefix = "Preview · Weekly Availability" if is_test else "Weekly Availability"
+    title_prefix = "Preview · Weekly Availability" if is_test else ("📂 Archived Availability" if is_archive else "Weekly Availability")
     embed = discord.Embed(
         title=f"{title_prefix} · {rng}",
         description=desc,
@@ -308,7 +309,10 @@ def render_week_embed(
     if is_test:
         embed.set_footer(text="🟢 11+ Full XI  •  🟡 8–10 Almost  •  🔴 0–7 Short  •  Preview")
     else:
-        embed.set_footer(text=f"🟢 11+ Full XI  •  🟡 8–10 Almost  •  🔴 0–7 Short  •  {total_responded} Responded")
+        if is_archive:
+            embed.set_footer(text=f"Archived Week  •  {total_responded} Responded  •  Visible only to you")
+        else:
+            embed.set_footer(text=f"🟢 11+ Full XI  •  🟡 8–10 Almost  •  🔴 0–7 Short  •  {total_responded} Responded")
     return embed
 
 
@@ -492,11 +496,11 @@ class _BaseAvailabilityPickerView(discord.ui.View):
             raw_ts = existing.get("updated_at")
         self.note_created_at: Optional[int] = int(raw_ts) if raw_ts else None
         self.notice: Optional[str] = None
+        self._build_items()
 
     @property
     def note_locked(self) -> bool:
         return bool(self.note and self.note_created_at and (time.time() - self.note_created_at) >= 86400)
-        self._build_items()
 
     def build_content(self) -> str:
         t_start, t_end, _ = get_club_hours_timestamps(self.week_start)
@@ -833,17 +837,49 @@ class SandboxPickerView(_BaseAvailabilityPickerView):
 # ==============================================================================
 
 class AvailabilityPublicView(discord.ui.View):
-    def __init__(self, cog: "AvailabilityCog"):
+    def __init__(self, cog: "AvailabilityCog", guild_id: Optional[int] = None, active_week_key: Optional[str] = None):
         super().__init__(timeout=None)
         self.cog = cog
+        if guild_id is not None:
+            past_weeks = self.cog.get_past_weeks(guild_id, exclude_week_key=active_week_key)
+            if past_weeks:
+                opts: List[discord.SelectOption] = []
+                for wk, info in past_weeks[:25]:
+                    rng = format_week_range(info["week_start"])
+                    resp_cnt = sum(
+                        1 for r in info.get("responses", {}).values()
+                        if r.get("unavailable") or r.get("days") or r.get("late_days")
+                    )
+                    opts.append(
+                        discord.SelectOption(
+                            label=f"Week: {rng}"[:100],
+                            value=wk,
+                            description=f"{resp_cnt} player{'s' if resp_cnt != 1 else ''} responded"[:100],
+                        )
+                    )
+                self.add_item(
+                    discord.ui.Select(
+                        placeholder="📂 Past Weeks History — pick a week to view…",
+                        min_values=1,
+                        max_values=1,
+                        options=opts,
+                        custom_id="nrfc_avail:history",
+                        row=1,
+                    )
+                )
 
     @discord.ui.button(
         label="Set My Availability",
         style=discord.ButtonStyle.primary,
         custom_id="nrfc_avail:open",
+        row=0,
     )
     async def open_picker_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        week_key = self.cog.find_week_by_message(interaction.message.id)
+        week_key = None
+        if interaction.guild_id:
+            week_key = self.cog.latest_week_key(interaction.guild_id)
+        if not week_key:
+            week_key = self.cog.find_week_by_message(interaction.message.id)
         if not week_key:
             await interaction.response.send_message("This availability sheet is no longer active.", ephemeral=True)
             return
@@ -1034,6 +1070,15 @@ class AvailabilityCog(commands.Cog):
         guild = self.bot.get_guild(int(week["guild_id"]))
         return render_week_embed(week["week_start"], week.get("responses", {}), guild=guild, is_test=False)
 
+    def get_past_weeks(self, guild_id: int, exclude_week_key: Optional[str] = None) -> List[Tuple[str, dict]]:
+        items = [
+            (wk, info)
+            for wk, info in self.data["weeks"].items()
+            if int(info.get("guild_id", 0)) == guild_id and wk != exclude_week_key
+        ]
+        items.sort(key=lambda pair: pair[1].get("week_start", ""), reverse=True)
+        return items
+
     async def post_week_sheet(
         self,
         guild_id: int,
@@ -1043,11 +1088,19 @@ class AvailabilityCog(commands.Cog):
         week_key = f"{guild_id}:{week_start_str}"
         existing = self.data["weeks"].get(week_key, {})
         now_ts = int(time.time())
+        cfg = self.get_guild_cfg(guild_id)
+
+        # Find the single live message to reuse (edit in-place)
+        live_mid = cfg.get("live_message_id")
+        if not live_mid:
+            prev_wk = self.latest_week_key(guild_id)
+            if prev_wk and int(self.data["weeks"][prev_wk].get("channel_id", 0)) == channel.id:
+                live_mid = self.data["weeks"][prev_wk].get("message_id")
 
         self.data["weeks"][week_key] = {
             "guild_id": guild_id,
             "channel_id": channel.id,
-            "message_id": 0,
+            "message_id": int(live_mid) if live_mid else 0,
             "week_start": week_start_str,
             "created_at": existing.get("created_at", now_ts),
             "posted_at": now_ts,
@@ -1056,14 +1109,33 @@ class AvailabilityCog(commands.Cog):
         }
 
         embed = self.build_public_embed(week_key)
-        msg = await channel.send(embed=embed, view=AvailabilityPublicView(self))
+        view = AvailabilityPublicView(self, guild_id=guild_id, active_week_key=week_key)
+
+        msg = None
+        if live_mid and int(cfg.get("channel_id", channel.id)) == channel.id:
+            try:
+                old_msg = await channel.fetch_message(int(live_mid))
+                await old_msg.edit(embed=embed, view=view)
+                msg = old_msg
+            except Exception:
+                msg = None
+
+        if msg is None:
+            msg = await channel.send(embed=embed, view=view)
+
         self.data["weeks"][week_key]["message_id"] = msg.id
+        cfg["channel_id"] = channel.id
+        cfg["live_message_id"] = msg.id
         self.save_data()
         return week_key, msg
 
     async def refresh_week_message(self, week_key: str) -> None:
         week = self.data["weeks"].get(week_key)
         if not week:
+            return
+        gid = int(week["guild_id"])
+        # Only edit the public card if this is the currently displayed live week
+        if self.latest_week_key(gid) != week_key:
             return
         channel = self.bot.get_channel(int(week["channel_id"]))
         if channel is None:
@@ -1073,7 +1145,8 @@ class AvailabilityCog(commands.Cog):
                 return
         try:
             msg = await channel.fetch_message(int(week["message_id"]))
-            await msg.edit(embed=self.build_public_embed(week_key), view=AvailabilityPublicView(self))
+            view = AvailabilityPublicView(self, guild_id=gid, active_week_key=week_key)
+            await msg.edit(embed=self.build_public_embed(week_key), view=view)
         except Exception:
             pass
 
@@ -1175,6 +1248,23 @@ class AvailabilityCog(commands.Cog):
         if interaction.type != discord.InteractionType.component:
             return
         custom_id = (interaction.data or {}).get("custom_id", "")
+        if custom_id == "nrfc_avail:history":
+            vals = (interaction.data or {}).get("values") or []
+            wk = vals[0] if vals else ""
+            info = self.data["weeks"].get(wk)
+            if not info:
+                await interaction.response.send_message("That archived week is no longer available.", ephemeral=True)
+                return
+            guild = self.bot.get_guild(int(info["guild_id"]))
+            embed = render_week_embed(
+                info["week_start"],
+                info.get("responses", {}),
+                guild=guild,
+                is_test=False,
+                is_archive=True,
+            )
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+            return
         if not custom_id.startswith("nrfc_avail_dm:"):
             return
         week_key = custom_id.split(":", 1)[1]
@@ -1245,7 +1335,7 @@ class AvailabilityCog(commands.Cog):
                         print(f"[Availability] 2-day follow-up failed for {wk}: {e}", flush=True)
 
         # 3. Prune weeks older than 28 days
-        cutoff = (now - timedelta(days=28)).strftime("%Y-%m-%d")
+        cutoff = (now - timedelta(days=180)).strftime("%Y-%m-%d")
         old_keys = [wk for wk, info in self.data["weeks"].items() if info.get("week_start", "") < cutoff]
         if old_keys:
             for wk in old_keys:

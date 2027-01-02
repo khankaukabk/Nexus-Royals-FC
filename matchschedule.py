@@ -1,5 +1,7 @@
+import copy
 import json
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -122,7 +124,44 @@ def _default_guild_schedule() -> dict:
                 "tbd_time_label": "",
             },
         },
+        "history": [],
     }
+
+
+def build_schedule_history_view(cfg: dict) -> Optional[discord.ui.View]:
+    """Attach a persistent Past Weeks History dropdown whenever archived weeks exist."""
+    history = cfg.get("history") or []
+    if not history:
+        return None
+
+    options: List[discord.SelectOption] = []
+    for idx, snap in enumerate(history[:25]):
+        w_lbl = (snap.get("week_label") or f"Past Week #{idx + 1}").strip()
+        m_cnt = sum(len((d or {}).get("matches") or []) for d in (snap.get("days") or {}).values())
+        leagues = ", ".join(lg.get("name", "") for lg in (snap.get("active_leagues") or []) if lg.get("name"))
+        desc_parts = [f"{m_cnt} match{'es' if m_cnt != 1 else ''}"]
+        if leagues:
+            desc_parts.append(leagues)
+        options.append(
+            discord.SelectOption(
+                label=f"Week: {w_lbl}"[:100],
+                value=str(idx),
+                description=" • ".join(desc_parts)[:100],
+            )
+        )
+
+    view = discord.ui.View(timeout=None)
+    view.add_item(
+        discord.ui.Select(
+            placeholder="📂 Past Weeks History — pick a week to view…",
+            min_values=1,
+            max_values=1,
+            options=options,
+            custom_id="nrfc_sched:history",
+            row=0,
+        )
+    )
+    return view
 
 
 class ScheduleCog(commands.Cog):
@@ -153,6 +192,7 @@ class ScheduleCog(commands.Cog):
         if gid not in guilds:
             guilds[gid] = _default_guild_schedule()
             self._save_data()
+        guilds[gid].setdefault("history", [])
         return guilds[gid]
 
     def _find_active_league(self, cfg: dict, league_name: str) -> Optional[dict]:
@@ -161,25 +201,57 @@ class ScheduleCog(commands.Cog):
                 return lg
         return None
 
-    def build_schedule_embed(self, cfg: dict) -> discord.Embed:
+    def _archive_current_week(self, cfg: dict) -> bool:
+        """Snapshot current week into cfg['history'] (newest first, max 25). Returns True if archived."""
+        days = cfg.get("days") or {}
+        has_content = any(
+            (d.get("matches") or (d.get("tbd_text") or "").strip())
+            for d in days.values()
+            if isinstance(d, dict)
+        )
+        if not has_content:
+            return False
+
+        snap = {
+            "week_label": cfg.get("week_label", "Past Week"),
+            "status_note": cfg.get("status_note", ""),
+            "offday_note": cfg.get("offday_note", ""),
+            "completed_leagues": copy.deepcopy(cfg.get("completed_leagues") or []),
+            "active_leagues": copy.deepcopy(cfg.get("active_leagues") or []),
+            "days": copy.deepcopy(days),
+            "availability_channel_id": cfg.get("availability_channel_id", DEFAULT_AVAILABILITY_CHANNEL_ID),
+            "archived_at": int(time.time()),
+        }
+        hist = cfg.setdefault("history", [])
+        # Replace existing snapshot if the exact same week_label is already archived
+        hist[:] = [h for h in hist if (h.get("week_label") or "").strip().lower() != snap["week_label"].strip().lower()]
+        hist.insert(0, snap)
+        del hist[25:]
+        return True
+
+    def build_schedule_embed(self, cfg: dict, is_archive: bool = False) -> discord.Embed:
         now_est = datetime.now(EST_TZ)
-        updated_str = now_est.strftime("%a, %b %d").replace(" 0", " ")
+        if is_archive and cfg.get("archived_at"):
+            arch_str = datetime.fromtimestamp(int(cfg["archived_at"]), tz=EST_TZ).strftime("%a, %b %d").replace(" 0", " ")
+            meta_line = f"-# Archived {arch_str}"
+        else:
+            updated_str = now_est.strftime("%a, %b %d").replace(" 0", " ")
+            status_note = cfg.get("status_note", "").strip()
+            meta_line = f"-# Updated {updated_str}" + (f" • {status_note}" if status_note else "")
+
         avail_cid = cfg.get("availability_channel_id", DEFAULT_AVAILABILITY_CHANNEL_ID)
-        status_note = cfg.get("status_note", "").strip()
         offday = cfg.get("offday_note", "").strip()
 
-        meta_line = f"-# Updated {updated_str}" + (f" • {status_note}" if status_note else "")
-        desc_lines = [
-            meta_line,
-            "",
-            f"Log availability in <#{avail_cid}> early.",
-        ]
-        if offday:
-            desc_lines.append(f"-# {offday}")
+        desc_lines = [meta_line]
+        if not is_archive:
+            desc_lines.extend(["", f"Log availability in <#{avail_cid}> early."])
+            if offday:
+                desc_lines.append(f"-# {offday}")
         desc_lines.append("\u200b")
 
+        prefix = "📂 ARCHIVED SCHEDULE" if is_archive else "📅 WEEKLY SCHEDULE"
         embed = discord.Embed(
-            title=f"📅 WEEKLY SCHEDULE • {cfg.get('week_label', 'THIS WEEK').upper()}",
+            title=f"{prefix} • {cfg.get('week_label', 'THIS WEEK').upper()}",
             description="\n".join(desc_lines),
             color=GOLD_COLOR,
         )
@@ -187,7 +259,6 @@ class ScheduleCog(commands.Cog):
 
         fields: List[tuple] = []
 
-        # 1. Completed Seasons (1 crisp line each)
         completed = cfg.get("completed_leagues") or []
         if completed:
             c_lines = [
@@ -196,7 +267,6 @@ class ScheduleCog(commands.Cog):
             ]
             fields.append(("▸ COMPLETED SEASONS", "\n".join(c_lines)))
 
-        # 2. Active This Week (stacked 2-line mini-cards, zero pipe wrapping)
         active = cfg.get("active_leagues") or []
         if active:
             a_blocks = []
@@ -213,7 +283,6 @@ class ScheduleCog(commands.Cog):
                 a_blocks.append(block)
             fields.append(("▸ ACTIVE THIS WEEK", "\n\n".join(a_blocks)))
 
-        # 3. Matchdays (Mon -> Sun)
         days_map: Dict[str, dict] = cfg.get("days") or {}
         for day_name in DAY_ORDER:
             d = days_map.get(day_name)
@@ -278,7 +347,6 @@ class ScheduleCog(commands.Cog):
             field_title = f"🗓️ {day_short}{date_suffix} • {lg_name.upper()}"
             fields.append((field_title, "\n\n".join(body_blocks)))
 
-        # Clean mobile spacing between all sections except the last
         for idx, (fname, fval) in enumerate(fields):
             if idx < len(fields) - 1:
                 val = fval[:1020] + "\n\u200b"
@@ -286,8 +354,29 @@ class ScheduleCog(commands.Cog):
                 val = fval[:1024]
             embed.add_field(name=fname, value=val, inline=False)
 
-        embed.set_footer(text=f"👑 Advantage Royals! • {cfg.get('week_label', 'This Week')}")
+        footer_extra = " • Visible only to you" if is_archive else " • Use dropdown below for past weeks"
+        embed.set_footer(text=f"👑 Advantage Royals! • {cfg.get('week_label', 'This Week')}{footer_extra}")
         return embed
+
+    @commands.Cog.listener()
+    async def on_interaction(self, interaction: discord.Interaction):
+        if interaction.type != discord.InteractionType.component or not interaction.guild:
+            return
+        cid = (interaction.data or {}).get("custom_id", "")
+        if cid != "nrfc_sched:history":
+            return
+        cfg = self._guild_cfg(interaction.guild)
+        history = cfg.get("history") or []
+        vals = (interaction.data or {}).get("values") or []
+        if not vals or not vals[0].isdigit():
+            await interaction.response.send_message("Archived week not found.", ephemeral=True)
+            return
+        idx = int(vals[0])
+        if idx < 0 or idx >= len(history):
+            await interaction.response.send_message("Archived week not found.", ephemeral=True)
+            return
+        embed = self.build_schedule_embed(history[idx], is_archive=True)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
     # ==========================================================================
     # SLASH COMMANDS (/schedule ...)
@@ -296,14 +385,22 @@ class ScheduleCog(commands.Cog):
     async def schedule_preview(self, interaction: discord.Interaction):
         cfg = self._guild_cfg(interaction.guild)
         embed = self.build_schedule_embed(cfg)
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        view = build_schedule_history_view(cfg)
+        if view:
+            await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+        else:
+            await interaction.response.send_message(embed=embed, ephemeral=True)
 
-    @schedule_group.command(name="post", description="Post the weekly match calendar to #match-schedule (no ping)")
-    @app_commands.describe(channel="Optional override channel (defaults to #🗓️│match-schedule)")
+    @schedule_group.command(name="post", description="Update the single live weekly calendar in-place (or post if none exists)")
+    @app_commands.describe(
+        channel="Optional override channel (defaults to #🗓️│match-schedule)",
+        force_new="Post a brand new message instead of editing the existing live post (default: False)",
+    )
     async def schedule_post(
         self,
         interaction: discord.Interaction,
         channel: Optional[discord.TextChannel] = None,
+        force_new: bool = False,
     ):
         cfg = self._guild_cfg(interaction.guild)
         target = channel or interaction.guild.get_channel(int(cfg.get("channel_id", DEFAULT_SCHEDULE_CHANNEL_ID)))
@@ -312,15 +409,32 @@ class ScheduleCog(commands.Cog):
             return
 
         embed = self.build_schedule_embed(cfg)
-        sent = await target.send(
-            embed=embed,
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+        view = build_schedule_history_view(cfg)
+
+        # Single-post behavior: edit existing live message in-place unless force_new=True
+        existing_mid = cfg.get("last_message_id")
+        if existing_mid and not force_new and int(cfg.get("channel_id", target.id)) == target.id:
+            try:
+                msg = await target.fetch_message(int(existing_mid))
+                await msg.edit(embed=embed, view=view)
+                self._save_data()
+                await interaction.response.send_message(
+                    f"Updated the single live calendar in-place in {target.mention} (Message ID `{msg.id}`).",
+                    ephemeral=True,
+                )
+                return
+            except Exception:
+                pass
+
+        kwargs = {"embed": embed, "allowed_mentions": discord.AllowedMentions.none()}
+        if view:
+            kwargs["view"] = view
+        sent = await target.send(**kwargs)
         cfg["channel_id"] = target.id
         cfg["last_message_id"] = sent.id
         self._save_data()
         await interaction.response.send_message(
-            f"Posted weekly calendar in {target.mention} without pinging (Message ID `{sent.id}`). Use `/schedule update` anytime to edit it in-place.",
+            f"Posted weekly calendar in {target.mention} without pinging (Message ID `{sent.id}`). Future weeks will edit this single post in-place and archive old weeks to the dropdown.",
             ephemeral=True,
         )
 
@@ -340,18 +454,31 @@ class ScheduleCog(commands.Cog):
         try:
             msg = await target.fetch_message(int(mid))
             embed = self.build_schedule_embed(cfg)
-            await msg.edit(embed=embed)
+            view = build_schedule_history_view(cfg)
+            await msg.edit(embed=embed, view=view)
             cfg["last_message_id"] = msg.id
             self._save_data()
             await interaction.response.send_message(f"Updated weekly calendar in-place in {target.mention}.", ephemeral=True)
         except Exception as e:
             await interaction.response.send_message(f"Could not edit message `{mid}`: `{e}`", ephemeral=True)
 
-    @schedule_group.command(name="week", description="Set the week date range & status note (optionally reset matches for a new week)")
+    @schedule_group.command(name="archive", description="Save the current week into the Past Weeks History dropdown")
+    async def schedule_archive(self, interaction: discord.Interaction):
+        cfg = self._guild_cfg(interaction.guild)
+        if not self._archive_current_week(cfg):
+            await interaction.response.send_message("Current week has no matches to archive.", ephemeral=True)
+            return
+        self._save_data()
+        await interaction.response.send_message(
+            f"Archived **`{cfg['week_label']}`** into the Past Weeks History dropdown ({len(cfg['history'])} saved). Run `/schedule update` to refresh the dropdown on the live card.",
+            ephemeral=True,
+        )
+
+    @schedule_group.command(name="week", description="Start a new week (auto-archives previous week into the History dropdown when resetting)")
     @app_commands.describe(
         week_label="e.g. Jan 4 – Jan 10",
         status_note="Short status line (e.g. 'Sunday NAPC opponents pending' or 'Schedule locked')",
-        reset_days="Clear all previous week's matchdays to start fresh? (default: False)",
+        reset_days="Archive previous week to History dropdown & clear matchdays? (default: False)",
     )
     async def schedule_week(
         self,
@@ -361,16 +488,20 @@ class ScheduleCog(commands.Cog):
         reset_days: bool = False,
     ):
         cfg = self._guild_cfg(interaction.guild)
+        archived_old = False
+        old_label = cfg.get("week_label", "")
+        if reset_days:
+            archived_old = self._archive_current_week(cfg)
+            cfg["days"] = {}
+
         cfg["week_label"] = week_label.strip()
         if status_note is not None:
             cfg["status_note"] = status_note.strip()
-        if reset_days:
-            cfg["days"] = {}
         self._save_data()
+
+        arch_msg = f" Archived **`{old_label}`** into the Past Weeks dropdown and cleared matchdays." if archived_old else (" Cleared old matchdays." if reset_days else "")
         await interaction.response.send_message(
-            f"Updated week to **`{cfg['week_label']}`**"
-            + (" and cleared old matchdays." if reset_days else ".")
-            + " Run `/schedule preview` to check it.",
+            f"Updated week to **`{cfg['week_label']}`**.{arch_msg} Run `/schedule update` once new matches are added.",
             ephemeral=True,
         )
 

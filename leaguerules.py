@@ -9,9 +9,11 @@ from discord.ext import commands
 LEAGUE_RULES_FILE = Path("league_rules.json")
 ROYAL_GOLD = 0xC9A227
 
-PCA_CONTENT_VERSION = "s12_v4_links"
-NACL_CONTENT_VERSION = "pro_v2_links"
-NACL_CAS_CONTENT_VERSION = "cas_v1_links"
+PCA_CONTENT_VERSION = "s12_v5_clear"
+NACL_CONTENT_VERSION = "pro_v3_clear"
+NACL_CAS_CONTENT_VERSION = "cas_v2_clear"
+NAPC_CONTENT_VERSION = "sun_v1_clear"
+DPL_CONTENT_VERSION = "dpl_v1_clear"
 
 
 def _is_admin(user: discord.abc.User) -> bool:
@@ -40,49 +42,49 @@ def _default_pca_league() -> Dict[str, Any]:
         },
         "quick_sections": [
             {
-                "title": "⏳ KICKOFF & GRACE PERIOD",
+                "title": "⏳ KICKOFF, GRACE PERIOD & HOSTING",
                 "body": (
-                    "• **`+5 mins`:** Unready team must message the opponent.\n"
-                    "• **`+10 mins`:** Ready team can report the delay to PCA.\n"
-                    "• **`+15 mins` Hard Cutoff:** Latest start without PCA approval (**forfeit risk**).\n"
-                    "• **Hosts / Senders:** **Central & East Coast ONLY** (no West Coast or Florida)."
+                    "• **+5 Mins Late:** The unready team must message the opponent with a status update.\n"
+                    "• **+10 Mins Late:** The ready team may formally report the delay to PCA Admins.\n"
+                    "• **+15 Mins Hard Cutoff:** No match may start more than 15 minutes past kickoff without PCA approval (forfeit risk).\n"
+                    "• **Allowed Hosts / Senders:** Only **Central and East Coast** senders may host — **no West Coast or Florida senders**."
                 ),
             },
             {
-                "title": "📏 HEIGHT LIMITS & HALFTIME VIDEO",
+                "title": "📏 HEIGHT LIMITS & HALFTIME VIDEO (CRITICAL)",
                 "body": (
-                    "• **CB:** Max `6'2\"`  ·  **Other Outfield:** Max `6'0\"`  ·  **GK:** Any height\n"
-                    "• **Halftime Check:** Streamer must open Team Management at HT, scroll every player's height (**no subs**), and show the HT score screen.\n"
-                    "• **Missing video = automatic `1-0` forfeit.**"
+                    "• **Height Caps:** Centre-Backs (`CB`) max **`6'2\"`** · All other outfield positions max **`6'0\"`** · Goalkeepers (`GK`) have no height limit.\n"
+                    "• **Mandatory Halftime Check:** Every match, our streamer/recorder must open **Team Management** at halftime and scroll through every player's height (**view only — do not make subs**), showing the **halftime score screen** in the same video.\n"
+                    "• **Penalty:** Failing to provide this clip if an opponent requests a check = **automatic `1-0` forfeit**."
                 ),
             },
             {
-                "title": "⚖️ MINIMUMS, 'ANY' & GOALKEEPER",
+                "title": "⚖️ MINIMUM PLAYERS, 'ANY' & GOALKEEPER",
                 "body": (
-                    "• **6-Player Min:** At least **6 human players** to start.\n"
-                    "• **ANY Rule:** Under 11 humans = 1 outfield player **MUST** play ANY. GK cannot play ANY (**auto forfeit** if missing).\n"
-                    "• **Goalkeeper (S12):** Human GK is optional (AI GK allowed)."
+                    "• **6-Player Minimum:** We must start every official match with at least **6 human players** (fewer = automatic forfeit).\n"
+                    "• **Mandatory ANY Rule:** Whenever we have fewer than 11 human players, one **outfield player MUST play ANY**. A goalkeeper cannot play ANY. Playing without an ANY = **automatic forfeit**.\n"
+                    "• **Goalkeeper (Season 12):** A human GK is optional — using the AI goalkeeper is allowed."
                 ),
             },
             {
-                "title": "🚫 NO IN-GAME SUBS & CHIP GLITCH",
+                "title": "🚫 NO IN-GAME SUBS & CHIP SHOT EXPLOITS",
                 "body": (
-                    "• **No In-Game Subs:** Making a sub mid-game = **auto forfeit** + possible points lost. *(Swapping players between games is fine.)*\n"
-                    "• **Chip Shots / Crosses:** Don't abuse GK chip glitches. Outside-the-box chips are banned unless the GK rushes out. **Finish the game & clip it.**"
+                    "• **In-Game Substitutions Banned:** Making a sub during a match = **automatic forfeit** + possible standings-point deduction. *(Changing players between separate matches is allowed.)*\n"
+                    "• **Chip Shots & Crosses:** Do not abuse chip shots or chipped crosses to glitch the GK. Chips from outside the box are banned unless the GK is clearly out of position. If an opponent does it, **finish the match and clip it** so the goal can be removed."
                 ),
             },
             {
-                "title": "🔌 LAG-OUTS & RESTARTS",
+                "title": "🔌 LAG-OUTS & RESTARTS (10-MINUTE RULE)",
                 "body": (
-                    "• **Before `10:00`:** Stop playing right away and back out to restart (max **2** per match). After `10:00`, play on.\n"
-                    "• **Kept Score:** Goals scored before backing out still count."
+                    "• **Before `10:00` In-Game:** If a player disconnects before 10:00, stop playing immediately and back out to restart (max **2 ordinary restarts** per match). Continuing to play waives the restart.\n"
+                    "• **After `10:00` (`10:01+`):** No restarts — play on. Any goals scored before a valid backout begins still count."
                 ),
             },
             {
-                "title": "👥 ROSTERS, VIDEO & SCORES",
+                "title": "👥 ROSTERS, RECORDING & SCORE REPORTING",
                 "body": (
-                    "• **UCA.GG Registered Only:** Exact EA account only — no sharing or unapproved alts. Matchday signing cutoff: **`8:30 PM ET`**.\n"
-                    "• **Recording & Reporting:** Save **1 full match video** (with HT check). Submit scores within **60 mins**."
+                    "• **UCA.GG Registered Accounts Only:** Play only on your exact registered EA account (6–22 roster cap; no account sharing, loans, or unapproved alts = automatic forfeit). Matchday signing cutoff is **`8:30 PM ET`**.\n"
+                    "• **Video & Reporting:** Keep at least **1 complete match recording** (including the halftime height check). Managers must report final scores within **60 minutes** of full time."
                 ),
             },
         ],
@@ -247,7 +249,7 @@ def _default_nacl_league() -> Dict[str, Any]:
         "code": "NACL",
         "name": "NACL Pro League System",
         "aliases": ["nacl", "nacl pro", "nacl-pro", "pro league", "pro west", "pro open"],
-        "season": "Pro League • Pro West • Pro Open  —  Quick Guide",
+        "season": "Pro League • Pro West • Pro Open  —  Official Matchday Guide",
         "official_url": "https://naclubsleagues.com/pages/1#rule-1-authority-scope-definitions",
         "content_version": NACL_CONTENT_VERSION,
         "channels": {
@@ -261,53 +263,50 @@ def _default_nacl_league() -> Dict[str, Any]:
         },
         "quick_sections": [
             {
-                "title": "⏳ KICKOFF & GRACE PERIOD",
+                "title": "⏳ KICKOFF, GRACE PERIOD & PRE-MATCH CUTOFF",
                 "body": (
-                    "• **Matchdays:** Tue & Thu at **`8:30 PM` & `9:00 PM`** (`ET` Pro League · `PT` Pro West). Pro Open = Mon–Fri window.\n"
-                    "• **Grace Period:** **`5 mins`** (Non-Premium)  ·  **`10 mins`** (Team Premium). Late = **`2-0` Forfeit + 2-pt deduction**.\n"
-                    "• **Game 2 Turnaround:** Must start within **`10 mins`** of Game 1 ending.\n"
-                    "• **Kickoff Cutoff:** Call missing ANY/GK, short roster, or late grace **BEFORE kickoff** — once you kick off, it's waived!"
+                    "• **Matchdays:** Tue & Thu at **`8:30 PM` & `9:00 PM`** (`ET` Pro League · `PT` Pro West). Pro Open uses a flexible Mon–Fri window.\n"
+                    "• **Grace Period:** **`5 minutes`** for Non-Premium teams · **`10 minutes`** for Team Premium. Missing grace = **`2-0` forfeit + 2-point deduction**. Game 2 must start within **`10 minutes`** of Game 1 ending.\n"
+                    "• **Kickoff Cutoff:** You must call out missing ANY/GK, short players, or late grace **BEFORE kickoff** — once the game kicks off, those visible claims are permanently waived."
                 ),
             },
             {
-                "title": "📏 HEIGHTS, AERIAL+ & HALFTIME CHECK",
+                "title": "📏 HEIGHTS, AERIAL+ & HALFTIME BUILD CHECK",
                 "body": (
-                    "• **Heights:** Up to 3 eligible defenders max `6'2\"` (`188cm`) · All other outfield max `6'0\"` (`182cm`).\n"
-                    "• **GK Max:** Pro League **`6'4\"` (`193cm`)** · Pro West & Open: No limit.\n"
-                    "• **Aerial+ (Back Line Only):** Back 3 = 3 CBs · Back 4 = 2 CBs + 1 FB · Back 5 = 3 CBs only.\n"
-                    "• **Halftime Build Check:** Stream/record heights & PlayStyle+ at HT. Illegal build or missing check = **`2-0` Forfeit**."
+                    "• **Height Caps:** Up to 3 eligible defenders max **`6'2\"` (`188cm`)** · All other outfield players max **`6'0\"` (`182cm`)** · Pro League GK max **`6'4\"` (`193cm`)** *(unlimited in West/Open)*.\n"
+                    "• **Aerial+ Positions:** Back 3 = all 3 CBs · Back 4 = 2 CBs + 1 FB · Back 5 = 3 CBs only (no wing-backs).\n"
+                    "• **Halftime Check:** Stream or record every player's height & restricted PlayStyle+ at halftime. Illegal build or failing to provide footage = **`2-0` forfeit**."
                 ),
             },
             {
-                "title": "⚖️ MINIMUMS, 'ANY', GK & SUBS",
+                "title": "⚖️ MINIMUM PLAYERS, 'ANY', GK & SUBS",
                 "body": (
-                    "• **Full Team:** `11` humans (no ANY needed).\n"
-                    "• **Short Team (MUST use ANY):** Pro League `8–10` · Pro West `7–10` · Pro Open `6–10`.\n"
-                    "• **Goalkeeper:** Human GK is **REQUIRED** in every Pro League game.\n"
-                    "• **Subs:** Must be on the NACL lineup and enter **BEFORE halftime**. Subbing after HT = **auto forfeit**."
+                    "• **Full Team:** `11` eligible players (no ANY needed).\n"
+                    "• **Short Team (ANY Mandatory):** Pro League **`8–10`** · Pro West **`7–10`** · Pro Open **`6–10`**.\n"
+                    "• **Goalkeeper:** A human GK is **REQUIRED** in every Pro League game.\n"
+                    "• **Substitutes:** Subs must be listed on the NACL lineup before kickoff and must enter **BEFORE halftime**. Entering after halftime = **automatic `2-0` forfeit**."
                 ),
             },
             {
-                "title": "🔌 BACKOUTS, RESTARTS & MASS DC",
+                "title": "🔌 BACKOUTS, 3-MIN RESTARTS & MASS DC",
                 "body": (
-                    "• **1 Backout Per Game:** Allowed at or before **`10:00`** (score kept when 3rd teammate leaves). 2nd backout or Quit = **Forfeit**.\n"
-                    "• **3-Min Restart Limit:** Must restart within **`3 mins`** of leaving (or forfeit).\n"
-                    "• **Disconnects:** 1–2 DCs = play on. **Mass DC (3+ in 5 mins)** = exit fast, keep score, same players replay remaining time **+ 3 mins**."
+                    "• **1 Ordinary Backout Per Game:** Allowed at or before **`10:00`** in-game (score kept when the 3rd teammate leaves). A 2nd backout or Quit = **`2-0` forfeit**.\n"
+                    "• **3-Minute Restart Limit:** After any valid backout, the restart MUST begin within **`3 minutes`** of leaving (stalling past 3 mins = forfeit).\n"
+                    "• **Disconnects:** 1–2 DCs = play on. **Mass DC (`3+` players in 5 in-game mins)** = exit fast, keep the score, and original players only replay the remaining time **+ 3 minutes**."
                 ),
             },
             {
                 "title": "🎥 MANDATORY STREAM & HOSTING",
                 "body": (
-                    "• **Full-Match Stream (`0:00` to FT):** At least 1 player MUST stream every game and keep it up **14 days**. **No stream = NO Ticket rights** (you can't dispute anything).\n"
-                    "• **Host Location:** Host must be physically in **USA, Canada, Mexico, or Caribbean** (no VPN)."
+                    "• **Full-Match Stream (`0:00` to FT):** At least 1 playing member MUST stream every game and keep the VOD up for **`14 days`**. **No stream from `0:00` = ZERO Ticket rights** (you cannot dispute anything from that game).\n"
+                    "• **Host Location:** The host must be physically located in **USA, Canada, Mexico, or the Caribbean** (no VPN or spoofing)."
                 ),
             },
             {
-                "title": "🚫 GAMEPLAY, ROSTERS & DEADLINES",
+                "title": "🚫 GAMEPLAY, CLUB LINKING & DEADLINES",
                 "body": (
-                    "• **Gameplay:** No chip glitches or blocking GK on corners (**goal removed**). No FK wall encroachment (**+1 goal**). No time-wasting (**forfeit**).\n"
-                    "• **Rosters & Linking:** NACL Account + exact EA ID only (**no loans**). Link EA Club by **`11:59 PM`** Matchday (or forfeit matchup).\n"
-                    "• **Scores & Lineup Fixes:** Submit scores & fix lineup errors by **`11:59 PM`** Matchday (`6 AM` if `11 PM+` kickoff). Tickets: **24h** (48h Premium)."
+                    "• **Gameplay (Play On & Ticket):** Chip glitches or blocking the GK on corners = **goal removed** · Free-kick wall encroachment = **`+1 goal`** · Deliberate time-wasting = **`2-0` forfeit**.\n"
+                    "• **Rosters & Deadlines:** Exact registered EA ID only (**no loans**). Link your EA Club, submit scores, and fix any lineup errors by **`11:59 PM`** Matchday (`6:00 AM` if `11 PM+` start). Tickets due within **`24h`** (`48h` Team Premium)."
                 ),
             },
         ],
@@ -524,51 +523,50 @@ def _default_nacl_cas_league() -> Dict[str, Any]:
         },
         "quick_sections": [
             {
-                "title": "⏳ GRACE PERIOD & SCHEDULING (ALL TIMES ET)",
+                "title": "⏳ GRACE PERIOD & WEEKLY SCHEDULING (ET)",
                 "body": (
-                    "• **Grace Period (Game 1):** **`5 mins`** (Non-Premium)  ·  **`10 mins`** (Team Premium).\n"
-                    "• **Game 2 / Game 3:** Must start within **`10 mins`** of prior game ending *(or **`5 mins`** after G1 grace if G1 was forfeited)*.\n"
-                    "• **Weekly Deadlines:** Make contact by **Tue `11:59 PM ET`** · Lock kickoff by **Wed `11:59 PM ET`**.\n"
-                    "• **Availability:** Offer **3 of 4 days (Mon–Thu)** + **1 of Fri/Sat** (`60+ mins` between `6 PM–12:30 AM ET`)."
+                    "• **Game 1 Grace Period:** **`5 minutes`** for Non-Premium teams · **`10 minutes`** for Team Premium. Missing grace = **`2-0` forfeit**.\n"
+                    "• **Between Games:** Game 2 & Game 3 must start within **`10 minutes`** of the previous game ending *(or **`5 mins`** after G1 grace if G1 was forfeited)*.\n"
+                    "• **Weekly Deadlines:** Make contact by **Tue `11:59 PM ET`** and lock kickoff by **Wed `11:59 PM ET`**. Offer **3 of 4 days (Mon–Thu)** + **1 of Fri/Sat** (`60+ straight mins` between `6 PM–12:30 AM ET`).\n"
+                    "• **No Skipping for Other Leagues:** Skipping a locked game for another league = **Forfeit + 2-point League deduction**."
                 ),
             },
             {
                 "title": "⚖️ MINIMUM PLAYERS, LINEUPS & SUBS",
                 "body": (
-                    "• **Minimum Players:** League 1 & 2 = **`6`**  ·  Entry League & All Cups = **`5`**.\n"
-                    "• **Lineups:** Submit every starter before kickoff (locks at kickoff). 1st error = warning; after that = **1-pt deduction** per missed starter + lost stats.\n"
-                    "• **Subs:** Must be eligible and join **BEFORE halftime**. Joining after HT = **`2-0` Forfeit**."
+                    "• **Minimum Players to Start:** **`6`** eligible players for League 1 & League 2 · **`5`** eligible players for Entry League, Champions Cup, GGG Cup & Super Cup.\n"
+                    "• **Starting Lineups:** Submit every starter before kickoff (locks at kickoff). 1st mistake = warning; after that = **1-point deduction** per missed starter + lost stats.\n"
+                    "• **Substitutes:** Subs must be eligible and join **BEFORE halftime**. Joining after halftime = **automatic `2-0` forfeit**."
                 ),
             },
             {
                 "title": "🎥 MANDATORY STREAM (7-DAY VOD)",
                 "body": (
-                    "• **Full-Match Stream (`0:00` to FT):** At least 1 player MUST stream every game and keep the VOD up for **`7 days`**.\n"
-                    "• **No Stream = NO Ticket Rights:** Starting without a live stream loses all Ticket rights for that game."
+                    "• **Full-Match Stream (`0:00` to FT):** At least 1 playing member MUST stream every official game and keep the VOD up for **`7 days`**.\n"
+                    "• **No Stream = No Ticket Rights:** Starting without a live stream forfeits all Ticket rights for that game (starting late does not fix it)."
                 ),
             },
             {
                 "title": "🔌 BACKOUTS, RESTARTS & MASS DC",
                 "body": (
-                    "• **1 Backout Per Game:** Allowed at/before **`10:00`** (full restart from `0:00`, valid prior goals count). Start restarting within **`90 secs`**.\n"
-                    "• **10-Min Restart Cap:** Must be ready within **`10 mins`** with original players only (no new subs).\n"
-                    "• **Disconnects:** 1–2 DCs = play on. **Mass DC (`3+` in 5 mins)** = exit fast, keep score, replay remaining time **+ 3 mins**."
+                    "• **1 Ordinary Backout Per Game:** Allowed at or before **`10:00`** in-game (full restart from `0:00`, valid prior goals count; begin restarting within **`90 seconds`**).\n"
+                    "• **Restart Rules:** Must be ready within **`10 minutes`** with **original players only** (no new subs allowed).\n"
+                    "• **Disconnects:** 1–2 DCs = play on. **Mass DC (`3+` players in 5 in-game mins)** = exit fast, keep score, replay remaining time **+ 3 minutes**."
                 ),
             },
             {
                 "title": "🚫 GAMEPLAY, AMPs & HOSTING",
                 "body": (
-                    "• **AMPs:** **Allowed** · **No height restrictions** in Casual.\n"
-                    "• **Violations (Play On & Ticket):** Chip glitches or blocking GK on corners (**`3+ secs`**) = **goal removed** · FK wall encroachment = **`+1 goal`** · Time-wasting = **Forfeit**.\n"
-                    "• **Hosting:** Home hosts G1, Away hosts G2, Higher seed hosts G3. Host must be in **USA, Canada, Mexico, or Caribbean** (no VPN)."
+                    "• **Builds:** **No height restrictions** in Casual · **AMPs are ALLOWED**.\n"
+                    "• **Gameplay (Play On & Ticket):** Chip glitches or blocking the GK on corners for **`3+ seconds`** = **goal removed** · Free-kick wall encroachment = **`+1 goal`** · Deliberate time-wasting = **forfeit**.\n"
+                    "• **Hosting:** Home hosts G1, Away hosts G2, Higher seed hosts G3. Host must be physically in **USA, Canada, Mexico, or the Caribbean** (no VPN)."
                 ),
             },
             {
                 "title": "📋 CLUB LINKING, SCORES & TICKETS",
                 "body": (
-                    "• **Club Linking & Scores:** Link EA Club & submit scores by **`11:59 PM ET`** same day (`6:00 AM ET` if `11 PM+` kickoff).\n"
-                    "• **10:00 Rule:** Raise pre-match/host issues before kickoff (wait up to `10m` for Admin) or stop by **`10:00`**.\n"
-                    "• **Tickets & Appeals:** **`24h`** (Non-Premium) / **`48h`** (Team Premium). Skipping a locked game for another league = **Forfeit + 2-pt deduction**."
+                    "• **Same-Day Deadlines:** Link your EA Club and submit scores by **`11:59 PM ET`** the same day (`6:00 AM ET` if `11 PM+` start).\n"
+                    "• **Pre-Match Issues & Tickets:** Raise pre-match issues before kickoff (wait up to **`10 mins`** for an Admin) or stop by **`10:00`**. Tickets & appeals due within **`24h`** (`48h` Team Premium)."
                 ),
             },
         ],
@@ -741,6 +739,294 @@ def _default_nacl_cas_league() -> Dict[str, Any]:
     }
 
 
+def _default_napc_league() -> Dict[str, Any]:
+    return {
+        "code": "NAPC",
+        "name": "NAPC Sunday Circuit",
+        "aliases": ["napc", "napc sunday", "sunday circuit"],
+        "season": "Sunday Circuit  •  Official Matchday Guide",
+        "official_url": "",
+        "content_version": NAPC_CONTENT_VERSION,
+        "channels": {
+            "rules_channel_id": None,
+            "scoreboard_channel_id": None,
+            "fixture_channel_id": None,
+        },
+        "posted_message": {
+            "channel_id": None,
+            "message_id": None,
+        },
+        "quick_sections": [
+            {
+                "title": "⏳ MATCH TIMING & GRACE PERIOD (EST)",
+                "body": (
+                    "• **Game 1 Grace Period:** **`5 minutes`** (`8:00 – 8:05 PM EST`).\n"
+                    "• **Games 2 & 3 Hard Start Times:** **`8:30 PM EST`** and **`9:00 PM EST`** — no grace period, be ready on time.\n"
+                    "• **Home / Invites:** The **left-side team** is Home and sends the lobby invites. Intentional delays can bring admin action."
+                ),
+            },
+            {
+                "title": "⚖️ PLAYER MINIMUMS & 'ANY' RULE",
+                "body": (
+                    "• **6-Player Minimum:** You need at least **6 players** to start. Having fewer than 6 by kickoff may result in a **`3-0` forfeit**.\n"
+                    "• **ANY Position:** **Optional** — ANY is not required or enforced in NAPC."
+                ),
+            },
+            {
+                "title": "🟥 RED CARDS & SUSPENSIONS",
+                "body": (
+                    "• **1-Game Suspension:** Any red card automatically suspends that player for their **next scheduled Circuit match**.\n"
+                    "• **Zero Participation:** A suspended player cannot start, sub in, or play on loan. Fielding a suspended player = **`3-0` forfeit + point deduction**."
+                ),
+            },
+            {
+                "title": "🚫 GAMEPLAY CONDUCT & FREE KICKS",
+                "body": (
+                    "• **Free Kick Goal-Line Rule:** **No attacking players** may stand on the goalkeeper line during free kicks, and a **maximum of 1 defender** may stand on the goalkeeper line.\n"
+                    "• **Time Wasting:** Intentional time-wasting or deliberate stalling is strictly prohibited."
+                ),
+            },
+            {
+                "title": "👥 ELIGIBILITY, FORFEITS & INTEGRITY",
+                "body": (
+                    "• **Server & Registration:** Every player must be properly registered, identifiable, and **in the NAPC Discord server**. Clear any questionable player through a ticket *before* kickoff.\n"
+                    "• **Forfeits (`3-0`):** Forfeiting one match does NOT excuse skipping later games that night — you are still expected to play the rest of the schedule.\n"
+                    "• **No Loopholes or Throwing:** No throwing, fake forfeits, or using loans, alt accounts, or release/re-sign loops to dodge bans or playoff locks."
+                ),
+            },
+            {
+                "title": "📋 DISPUTES & PENALTIES",
+                "body": (
+                    "• **Official Tickets Only:** All protests must go through the **NAPC ticket system** with screenshots, clips, bot records, or timestamps (public arguments never replace a ticket).\n"
+                    "• **Penalties:** Warning · Player ineligibility · `3-0` forfeit · Suspension · Point deduction · Team removal."
+                ),
+            },
+        ],
+        "matchday_checklist": {
+            "kickoff": "Game 1: 5-min grace (8:00–8:05 PM EST) · Games 2 & 3: HARD start times (8:30 PM & 9:00 PM EST). Left-side team = Home = sends.",
+            "builds": "No height limits listed. Play only registered, identifiable players who are inside the NAPC Discord server.",
+            "minimums": "Minimum 6 players to start (under 6 = 3-0 FF). ANY is optional and not enforced. Red card = 1-game suspension next Circuit match (fielding suspended player = 3-0 FF + point deduction).",
+            "subs_exploits": "No intentional time-wasting/stalling. Free kicks: 0 attackers on GK line, max 1 defender on GK line.",
+            "lobby": "Left-side team sends invites. Forfeiting one match does NOT excuse missing later games that night (standard FF = 3-0).",
+            "streaming": "Save clips/screenshots for proof — all protests must go through the NAPC ticket system (public arguments do not count).",
+        },
+        "detail_sections": [
+            {
+                "key": "napc_matchday_red",
+                "label": "01 · Timing, Minimums, Gameplay & Red Cards",
+                "description": "8:00/8:30/9:00 EST starts, 6-player min, FK line & suspensions",
+                "title": "Matchday Conduct & Red Cards (Section 1)",
+                "content": (
+                    "### Match Timing (EST)\n"
+                    "• **Game 1:** **`5-minute grace period`** (`8:00 – 8:05 PM EST`).\n"
+                    "• **Games 2 & 3:** **Hard start times** at **`8:30 PM EST`** and **`9:00 PM EST`**.\n"
+                    "• **Left-side team = Home team = Sends invites.** Intentional delays may result in admin action.\n\n"
+                    "### Player Requirements & Gameplay\n"
+                    "• **Minimum 6 players** to start (fewer than 6 by kickoff = **`3-0` forfeit**).\n"
+                    "• **ANY is optional** and not enforced.\n"
+                    "• **Time Wasting:** Intentional time-wasting or deliberate stalling is prohibited.\n"
+                    "• **Free Kicks:** **No attacking players** on the GK line · **Maximum 1 defender** on the GK line.\n\n"
+                    "### Red Cards\n"
+                    "• Every red card = **1-game suspension** on the player's next scheduled Circuit match.\n"
+                    "• A suspended player **cannot start, substitute, or appear on loan**.\n"
+                    "• Fielding a suspended player = **`3-0` forfeit + point deduction**."
+                ),
+            },
+            {
+                "key": "napc_eligibility_playoffs",
+                "label": "02 · Eligibility, Playoffs & Circumvention",
+                "description": "Server membership, playoff roster locks & no loopholes",
+                "title": "Eligibility, Circumvention & Playoffs (Sections 2, 5–6)",
+                "content": (
+                    "### Player Eligibility\n"
+                    "• All players must be **properly registered, identifiable, and in the NAPC Discord server**.\n"
+                    "• Managers are responsible for every player they field. Clear any questionable player via the **ticket system before use**.\n"
+                    "• Ineligible players can bring forfeits, point deductions, or suspensions.\n\n"
+                    "### Rule Circumvention\n"
+                    "• No using **loans, releases, re-signings, alt accounts, or loopholes** to bypass roster limits, probation, suspensions, or eligibility rules.\n"
+                    "• Admins can punish conduct that clearly violates the spirit of the rules even if the exact method isn't listed.\n\n"
+                    "### Playoffs\n"
+                    "• Playoff roster locks and loan restrictions apply as posted in the NAPC roster/loan channels.\n"
+                    "• Late roster stacking or unauthorized manipulation can result in player ineligibility or forfeiture."
+                ),
+            },
+            {
+                "key": "napc_forfeits_integrity",
+                "label": "03 · Forfeits, No-Shows & Competitive Integrity",
+                "description": "3-0 forfeits, staying for later games & anti-throwing",
+                "title": "Forfeits & Competitive Integrity (Sections 3–4)",
+                "content": (
+                    "### Forfeits & No-Shows\n"
+                    "• **Standard Forfeit Score:** **`3-0`**.\n"
+                    "• Repeated forfeits or no-shows can result in **point deductions**.\n"
+                    "• **Finish the Night:** Forfeiting one match does **not** excuse skipping later games — you are still expected to appear for your remaining matches.\n"
+                    "• Full-night no-shows can result in additional discipline.\n\n"
+                    "### Competitive Integrity\n"
+                    "• No intentional throwing, standings manipulation, fake forfeits, or deliberate attempts to affect playoff qualification or seeding.\n"
+                    "• Proven violations can result in forfeits, point deductions, suspensions, or team removal."
+                ),
+            },
+            {
+                "key": "napc_disputes_penalties",
+                "label": "04 · Disputes, Evidence & Admin Penalties",
+                "description": "How to protest via tickets & full penalty ladder",
+                "title": "Disputes & Admin Authority (Sections 7–8)",
+                "content": (
+                    "### Disputes & Evidence\n"
+                    "• All official disputes must be submitted through the **NAPC ticket system**.\n"
+                    "• Admins review screenshots, clips, bot records, timestamps, and manager confirmations.\n"
+                    "• **Public arguments never replace an official protest.**\n\n"
+                    "### Admin Penalties\n"
+                    "Depending on severity, NAPC Admins may issue:\n"
+                    "• Warning\n"
+                    "• Player ineligibility\n"
+                    "• **`3-0` Forfeit**\n"
+                    "• Suspension\n"
+                    "• Point deduction\n"
+                    "• Team removal\n\n"
+                    "Managers are responsible for knowing the rules and managing their roster."
+                ),
+            },
+        ],
+    }
+
+
+def _default_dpl_league() -> Dict[str, Any]:
+    return {
+        "code": "DPL",
+        "name": "DPL League (Elite & Challenger)",
+        "aliases": ["dpl", "dpl league", "dpl elite", "dpl challenger"],
+        "season": "Elite & Challenger  •  Official Matchday Guide",
+        "official_url": "https://discord.com/channels/1490551407516975126/1490551409676914809",
+        "content_version": DPL_CONTENT_VERSION,
+        "channels": {
+            "rules_channel_id": None,
+            "scoreboard_channel_id": None,
+            "fixture_channel_id": None,
+        },
+        "posted_message": {
+            "channel_id": None,
+            "message_id": None,
+        },
+        "quick_sections": [
+            {
+                "title": "⏳ LATENESS & GRACE PERIOD",
+                "body": (
+                    "• **Grace Period:** Up to **`10 minutes`** late is allowed.\n"
+                    "• **15+ Minutes Late:** **`-1 Goal`** penalty against the late team."
+                ),
+            },
+            {
+                "title": "⚖️ MINIMUM PLAYERS, NO ANY & NO SUBS (CRITICAL)",
+                "body": (
+                    "• **Minimum Players:** **DPL Elite** = minimum **`7` players** · **DPL Challenger** = minimum **`6` players** (fewer = **Match Forfeit**).\n"
+                    "• **No ANY Position:** Using ANY is strictly prohibited = **Match Forfeit**.\n"
+                    "• **No Substitutions:** Making any substitution during a match = **Match Forfeit**."
+                ),
+            },
+            {
+                "title": "📋 TEAM SHEETS, SIGNINGS & POST-MATCH STATS",
+                "body": (
+                    "• **Team Sheet Required:** Must submit your team sheet before kickoff (missing = **`-1 Goal`**).\n"
+                    "• **Signed Players Only:** Fielding an unsigned player = **`-1 Goal` per unsigned player**.\n"
+                    "• **Stats & Extra Time:** Submit post-match stats & result after the game (missed = **Warning → `-1 Goal`**). **Extra time does NOT count** toward the final DPL score."
+                ),
+            },
+            {
+                "title": "🚫 GAMEPLAY, FREE KICKS & HARAMBALL",
+                "body": (
+                    "• **Free Kicks & Time Wasting:** Standing on the goal line during free kicks = **`-1 Goal`** · Intentional time-wasting = **`-1 Goal`**.\n"
+                    "• **Haramball:** Staying on the goal line during active play or intentionally abusing this tactic = **Rematch**.\n"
+                    "• **Instant Forfeits:** Using **glitches/exploits**, **rage quitting** before full time, or **score manipulation** = **Match Forfeit**."
+                ),
+            },
+            {
+                "title": "🤝 RESPECT, EVIDENCE & MANAGER DUTY",
+                "body": (
+                    "• **Respect Opponents:** Arguing, insulting, or disrespecting opponents = **1 Hour Timeout**.\n"
+                    "• **False Evidence:** Submitting fake, edited, or misleading evidence = **1 Hour Timeout → Match Penalty**.\n"
+                    "• **Manager Responsibility:** Managers are responsible for their club's behavior in matches and in the server (**Manager Warning → Manager Suspension**)."
+                ),
+            },
+        ],
+        "matchday_checklist": {
+            "kickoff": "Up to 10 mins late allowed · 15+ mins late = -1 Goal penalty.",
+            "builds": "All players MUST be signed (-1 Goal per unsigned player). Submit Team Sheet before kickoff (-1 Goal if missing).",
+            "minimums": "DPL Elite: 7-player minimum · DPL Challenger: 6-player minimum. NO ANY allowed (Match Forfeit). NO substitutions allowed (Match Forfeit).",
+            "subs_exploits": "No players on goal line on free kicks (-1 Goal) · No time-wasting (-1 Goal) · Haramball (staying on goal line in active play) = Rematch · Glitches, rage quit, or score manipulation = Match Forfeit.",
+            "lobby": "Extra time does NOT count toward the final DPL result. Respect opponents (1 Hour Timeout for arguing/insults).",
+            "streaming": "Submit post-match stats & results after every game (Warning -> -1 Goal). Never submit fake/edited evidence (1 Hour Timeout -> Match Penalty).",
+        },
+        "detail_sections": [
+            {
+                "key": "dpl_mins_any_subs",
+                "label": "01 · Minimum Players, No ANY & No Subs",
+                "description": "Elite 7-min, Challenger 6-min & automatic forfeit rules",
+                "title": "Minimum Players, ANY & Substitutions",
+                "content": (
+                    "### Automatic Forfeit Rules\n"
+                    "• **DPL Elite Minimum:** Less than **`7` players** = **Match Forfeit**.\n"
+                    "• **DPL Challenger Minimum:** Less than **`6` players** = **Match Forfeit**.\n"
+                    "• **No ANY Position:** Playing with an ANY is not allowed = **Match Forfeit**.\n"
+                    "• **No Substitutions:** Making a substitution is not allowed = **Match Forfeit**."
+                ),
+            },
+            {
+                "key": "dpl_timing_admin",
+                "label": "02 · Lateness, Team Sheets, Signings & Stats",
+                "description": "10m/15m lateness, -1 Goal penalties & Extra Time rule",
+                "title": "Lateness, Team Sheets, Signings & Stats",
+                "content": (
+                    "### Timing & Pre-Match\n"
+                    "• **Lateness:** Up to **`10 minutes`** late is allowed · **`15+ minutes`** late = **`-1 Goal`**.\n"
+                    "• **Team Sheet:** Must be submitted before kickoff — missing team sheet = **`-1 Goal`**.\n"
+                    "• **Signed Players:** Every player must be signed — using an unsigned player = **`-1 Goal` per player**.\n\n"
+                    "### Post-Match & Extra Time\n"
+                    "• **Post-Match Stats & Result:** Must be submitted after the game — missed = **Warning → `-1 Goal`**.\n"
+                    "• **Extra Time:** Extra time does **NOT** count toward the final DPL result."
+                ),
+            },
+            {
+                "key": "dpl_gameplay",
+                "label": "03 · Gameplay, Free Kicks, Haramball & Exploits",
+                "description": "Goal-line rules, time-wasting, rematches & forfeits",
+                "title": "In-Game Conduct, Haramball & Exploits",
+                "content": (
+                    "### `-1 Goal` & Rematch Offenses\n"
+                    "• **Free Kicks:** No players standing on the goal line during free kicks = **`-1 Goal`**.\n"
+                    "• **Time Wasting:** Intentionally wasting time = **`-1 Goal`**.\n"
+                    "• **Haramball:** Staying on the goal line during active play or intentionally abusing this tactic = **Rematch**.\n\n"
+                    "### Match Forfeit Offenses\n"
+                    "• **Glitches / Exploits:** Using glitches or exploits = **Match Forfeit**.\n"
+                    "• **Rage Quitting:** Intentionally leaving before the match finishes = **Match Forfeit**.\n"
+                    "• **Score Manipulation:** Intentionally manipulating the score or allowing goals for an advantage = **Match Forfeit**."
+                ),
+            },
+            {
+                "key": "dpl_penalties_conduct",
+                "label": "04 · Conduct, False Evidence & Full Penalty Ladder",
+                "description": "Timeouts, Manager responsibility & all DPL penalties",
+                "title": "Conduct, Evidence & Full Penalty List",
+                "content": (
+                    "### Behavior & Evidence\n"
+                    "• **Respect Opponents:** Arguing, insulting, or disrespecting opponents = **1 Hour Timeout**.\n"
+                    "• **False Evidence:** Submitting fake, edited, or misleading evidence = **1 Hour Timeout → Match Penalty**.\n"
+                    "• **Manager Responsibility:** Managers are responsible for their club's behavior in matches and in the server (**Manager Warning → Manager Suspension**).\n\n"
+                    "### DPL Penalties\n"
+                    "• 🟨 **Warning**\n"
+                    "• 🟥 **`-1 Goal`**\n"
+                    "• ⛔ **Match Forfeit**\n"
+                    "• 🔴 **1 Hour Timeout**\n"
+                    "• 🔄 **Rematch**\n"
+                    "• 🚫 **Player Suspension**\n"
+                    "• 👑 **Manager Ban**\n"
+                    "• 💰 **Money / Transfer Penalty**"
+                ),
+            },
+        ],
+    }
+
+
 def load_league_rules_store() -> Dict[str, Any]:
     data: Dict[str, Any] = {"leagues": {}}
     if LEAGUE_RULES_FILE.exists():
@@ -758,6 +1044,8 @@ def load_league_rules_store() -> Dict[str, Any]:
         ("PCA", PCA_CONTENT_VERSION, _default_pca_league),
         ("NACL", NACL_CONTENT_VERSION, _default_nacl_league),
         ("NACL-CAS", NACL_CAS_CONTENT_VERSION, _default_nacl_cas_league),
+        ("NAPC", NAPC_CONTENT_VERSION, _default_napc_league),
+        ("DPL", DPL_CONTENT_VERSION, _default_dpl_league),
     ]
     for code, version, builder in defaults:
         existing = leagues.get(code)
@@ -839,7 +1127,7 @@ def build_quick_guide_embed(
     embed = discord.Embed(description=desc, color=ROYAL_GOLD)
     icon_url = guild.icon.url if (guild and guild.icon) else None
     embed.set_author(name=f"NEXUS ROYALS FC  —  {header_tag}", icon_url=icon_url)
-    embed.set_footer(text=f"{code} Quick Guide  •  Tap dropdown below for full details", icon_url=icon_url)
+    embed.set_footer(text=f"{code} Matchday Guide  •  Tap dropdown below for full details", icon_url=icon_url)
     return embed
 
 
@@ -878,8 +1166,8 @@ def build_checklist_embed(
     ]
     labels = [
         ("kickoff", "⏳ Kickoff & Grace Period"),
-        ("builds", "📏 Heights & Builds"),
-        ("minimums", "⚖️ Minimums, Lineups & Subs"),
+        ("builds", "📏 Heights, Builds & Sheets"),
+        ("minimums", "⚖️ Minimums, ANY & Subs"),
         ("subs_exploits", "🚫 Gameplay & Violations"),
         ("lobby", "🔌 Hosting & Restarts"),
         ("streaming", "🎥 Streaming & Deadlines"),
@@ -977,7 +1265,7 @@ class LeagueRulesView(discord.ui.View):
 class LeagueRulesCog(commands.Cog):
     lrules_group = app_commands.Group(
         name="leaguerules",
-        description="View and manage official league rulebooks (PCA, NACL, NACL-CAS)",
+        description="View and manage official league rulebooks (PCA, NACL, NACL-CAS, NAPC, DPL)",
     )
 
     def __init__(self, bot: commands.Bot):
@@ -999,8 +1287,8 @@ class LeagueRulesCog(commands.Cog):
                 choices.append(app_commands.Choice(name=label[:100], value=code))
         return choices[:25]
 
-    @lrules_group.command(name="view", description="Open a league's Quick Guide & full rulebook privately")
-    @app_commands.describe(league="League code (PCA, NACL, or NACL-CAS)")
+    @lrules_group.command(name="view", description="Open a league's Matchday Guide & full rulebook privately")
+    @app_commands.describe(league="League code (PCA, NACL, NACL-CAS, NAPC, or DPL)")
     @app_commands.autocomplete(league=_league_autocomplete)
     async def lrules_view(self, interaction: discord.Interaction, league: str = "PCA"):
         code = league.strip().upper()
@@ -1013,7 +1301,7 @@ class LeagueRulesCog(commands.Cog):
         await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
     @lrules_group.command(name="preview", description="Management preview of a league rulebook card before posting")
-    @app_commands.describe(league="League code (PCA, NACL, or NACL-CAS)")
+    @app_commands.describe(league="League code (PCA, NACL, NACL-CAS, NAPC, or DPL)")
     @app_commands.autocomplete(league=_league_autocomplete)
     async def lrules_preview(self, interaction: discord.Interaction, league: str = "PCA"):
         if not _is_admin(interaction.user):
@@ -1027,7 +1315,7 @@ class LeagueRulesCog(commands.Cog):
         embed = build_quick_guide_embed(lg, interaction.guild, is_preview=True)
         view = LeagueRulesView(self, code)
         await interaction.response.send_message(
-            content=f"**Private Preview** — Test the dropdown & Official Rulebook link below, then run `/leaguerules post league:{code}` when ready:",
+            content=f"**Private Preview** — Test the dropdown below, then run `/leaguerules post league:{code}` when ready:",
             embed=embed,
             view=view,
             ephemeral=True,
@@ -1035,7 +1323,7 @@ class LeagueRulesCog(commands.Cog):
 
     @lrules_group.command(name="post", description="Post the official league rulebook card + dropdown to a channel (no ping)")
     @app_commands.describe(
-        league="League code (PCA, NACL, or NACL-CAS)",
+        league="League code (PCA, NACL, NACL-CAS, NAPC, or DPL)",
         channel="Target rules channel (defaults to current channel or saved league rules channel)",
     )
     @app_commands.autocomplete(league=_league_autocomplete)
@@ -1083,7 +1371,7 @@ class LeagueRulesCog(commands.Cog):
         )
 
     @lrules_group.command(name="update", description="Update the live posted league rulebook message in-place")
-    @app_commands.describe(league="League code (PCA, NACL, or NACL-CAS)")
+    @app_commands.describe(league="League code (PCA, NACL, NACL-CAS, NAPC, or DPL)")
     @app_commands.autocomplete(league=_league_autocomplete)
     async def lrules_update(self, interaction: discord.Interaction, league: str = "PCA"):
         if not _is_admin(interaction.user):
@@ -1121,7 +1409,7 @@ class LeagueRulesCog(commands.Cog):
 
     @lrules_group.command(name="channels", description="Link a league's Rules, Scoreboard, and Fixture channels for auto-announcements")
     @app_commands.describe(
-        league="League code (PCA, NACL, or NACL-CAS)",
+        league="League code (PCA, NACL, NACL-CAS, NAPC, or DPL)",
         rules_channel="Channel where this league's rules live",
         scoreboard_channel="Channel for this league's lineup / scoreboard",
         fixture_channel="Channel for this league's fixtures",

@@ -17,6 +17,7 @@ EST_TZ = ZoneInfo("America/New_York")
 SCHEDULE_DATA_FILE = Path("schedule_data.json")
 ANNOUNCE_CONFIG_FILE = Path(".announce_config.json")
 DEFAULT_AVAILABILITY_CHANNEL_ID = 1542646321817587852
+STARTER_SCHEDULE_THREAD_ID = 1584821661759176837
 
 DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 DAY_ABBR = {
@@ -214,6 +215,13 @@ def build_announcement_embed(
         fmt_title = "⚡ FINAL MATCH FORMAT" if event_type == "final" else "⚡ PLAYOFF FORMAT"
         lines.extend([f"### {fmt_title}", format_block, ""])
 
+    lines.extend(
+        [
+            f"📋 **STARTERS & SUBS:** Check your scheduled starting spot in <#{STARTER_SCHEDULE_THREAD_ID}>. Even if you aren't listed to start today, please stay ready on the bench as a sub in case a scheduled starter has to call off — next man up!",
+            "",
+        ]
+    )
+
     if reserves_on:
         lines.extend(
             [
@@ -234,7 +242,7 @@ def build_announcement_embed(
     streams_ch = _find_channel_by_keywords(guild, STREAMS_CHANNEL_KEYWORDS)
 
     rules_ref = f"<#{rules_ch_id}>" if rules_ch_id else f"`/leaguerules view` ({league_name})"
-    scoreboard_ref = f"<#{scoreboard_ch_id}>" if scoreboard_ch_id else "the starting lineup"
+    scoreboard_ref = f"<#{scoreboard_ch_id}>" if scoreboard_ch_id else f"<#{STARTER_SCHEDULE_THREAD_ID}>"
     fixture_ref = f"<#{fixture_ch_id}>" if fixture_ch_id else "Match Schedule"
     streams_ref = streams_ch.mention if streams_ch else "`#live-streams`"
 
@@ -537,7 +545,15 @@ class AnnouncementsCog(commands.Cog):
             await interaction.response.send_message("Run this inside your server.", ephemeral=True)
             return
 
-        sched_cfg = _load_schedule_guild(guild.id)
+        sched_cfg = None
+        sched_cog = self.bot.get_cog("ScheduleCog")
+        if sched_cog and hasattr(sched_cog, "_guild_cfg"):
+            try:
+                sched_cfg = sched_cog._guild_cfg(guild)
+            except Exception:
+                sched_cfg = None
+        if not sched_cfg:
+            sched_cfg = _load_schedule_guild(guild.id)
         if not sched_cfg:
             await interaction.response.send_message(
                 "No schedule found in `schedule_data.json` yet. Add matches with `/schedule add_match` first.",

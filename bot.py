@@ -80,7 +80,7 @@ async def setup_club(ctx):
     # Category 1: Club HQ (Read-Only for players)
     hq = await guild.create_category("📢 CLUB HQ")
     await guild.create_text_channel("announcements", category=hq, overwrites=read_only)
-    await guild.create_text_channel("rules", "integrity", category=hq, overwrites=read_only)
+    await guild.create_text_channel("rules", category=hq, overwrites=read_only)
     await guild.create_text_channel("weekly-schedule", category=hq, overwrites=read_only)
 
     # Category 2: Squad & Tactics

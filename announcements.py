@@ -31,6 +31,7 @@ DAY_ABBR = {
 }
 
 ANNOUNCE_CHANNEL_KEYWORDS = ("announcement", "announcements", "matchday-announce")
+MAIN_CHANNEL_KEYWORDS = ("club-chat", "main-chat", "general")
 STREAMS_CHANNEL_KEYWORDS = ("live-streams", "streams")
 
 
@@ -102,40 +103,38 @@ def _default_intro(
         if (m.get("home_away") or "").strip().lower() != "ff"
     ]
     prize_bit = f" with **{prize}** on the line" if prize else ""
-    standing_bit = f" (currently **{standing}**)" if standing else ""
+    standing_bit = f" (**{standing}**)" if standing else ""
 
     if event_type == "final":
-        opp_str = f" against **{real_opps[0]}**" if len(real_opps) == 1 else ""
+        opp_str = f" vs **{real_opps[0]}**" if len(real_opps) == 1 else ""
         return (
-            f"This is what we worked for, Advantage Royals! {day_name} night we compete in the "
-            f"**{league_name} Final**{opp_str}{prize_bit}. Bring 100% energy, lock-in, and championship composure from the first whistle — let's bring the trophy home! 👑🔥"
+            f"This is what we worked for, Advantage Royals! {day_name} night is the "
+            f"**{league_name} Final**{opp_str}{prize_bit}. Bring 100% energy and composure from kickoff — let's bring the trophy home! 👑🔥"
         )
     if event_type == "playoffs":
         g_cnt = len(real_opps)
-        g_txt = f"{g_cnt} huge playoff match{'es' if g_cnt != 1 else ''}" if g_cnt else "playoff action"
+        g_txt = f"{g_cnt} playoff match{'es' if g_cnt != 1 else ''}" if g_cnt else "playoff action"
         return (
             f"Playoff football is here, Advantage Royals! {day_name} night we have {g_txt} in **{league_name}**{prize_bit}. "
-            f"Every tackle, pass, and minute counts — stay sharp, play disciplined, and advance! 👑🔥"
+            f"Stay sharp, stay disciplined, and advance! 👑🔥"
         )
 
     g_cnt = len(real_opps)
-    g_txt = f"**{g_cnt}** scheduled match{'es' if g_cnt != 1 else ''}" if g_cnt else "matchday action"
+    g_txt = f"**{g_cnt}** match{'es' if g_cnt != 1 else ''}" if g_cnt else "matchday action"
     return (
-        f"Matchday is here, Advantage Royals! {day_name} night we take the pitch in **{league_name}**{standing_bit} "
-        f"for {g_txt}{prize_bit}. Bring full focus, clean communication, and discipline from the opening whistle! 👑🔥"
+        f"Matchday is here, Advantage Royals! {day_name} night we play {g_txt} in **{league_name}**{standing_bit}"
+        f"{prize_bit}. Bring full focus, clean comms, and discipline from the opening whistle! 👑🔥"
     )
 
 
 def _default_format_block(event_type: str) -> str:
     if event_type == "final":
         return (
-            "• **Championship Format:** Single-game / Final rules apply — check tiebreakers before kickoff.\n"
-            "• **Tiebreaker:** If level after 90 minutes, follow league Extra Time & Penalties rules."
+            "• **Format:** Final rules apply — verify tiebreakers before kickoff.\n"
+            "• **Tiebreaker:** Follow league Extra Time & Penalties if level after 90'."
         )
     if event_type == "playoffs":
-        return (
-            "• **Knockout Stakes:** Stay locked in across every leg — check aggregate, Extra Time, and Game 3 rules."
-        )
+        return "• **Knockout Stakes:** Stay locked in across every leg — check aggregate, ET, and Game 3 rules."
     return ""
 
 
@@ -144,12 +143,11 @@ def _compute_warmup_display(warmup_str: str, matches: List[Dict[str, Any]]) -> s
     valid_ts = sorted(int(m["timestamp"]) for m in matches if m.get("timestamp"))
     if not cleaned:
         if valid_ts:
-            w_ts = valid_ts[0] - 1800  # 30 mins before Game 1
+            w_ts = valid_ts[0] - 1800
             w_lbl = datetime.fromtimestamp(w_ts, tz=EST_TZ).strftime("%I:%M %p EST").lstrip("0")
             return f"**{w_lbl}** • <t:{w_ts}:t> (<t:{w_ts}:R>)"
         return "**8:00 PM EST**"
 
-    # Try to parse custom EST time on the same date as Game 1 for local timestamp
     if valid_ts:
         base_dt = datetime.fromtimestamp(valid_ts[0], tz=EST_TZ)
         t_clean = re.sub(r"\s*(EST|EDT|ET)\s*$", "", cleaned, flags=re.IGNORECASE).strip().upper()
@@ -191,20 +189,20 @@ def build_announcement_embed(
     date_tag = f"{day_short}, {date_label}" if date_label else day_name.upper()
 
     if event_type == "final":
-        headline = f"🏆 CHAMPIONSHIP MATCHDAY: {league_name.upper()} FINAL"
+        headline = f"🏆 {league_name.upper()} FINAL"
     elif event_type == "playoffs":
-        headline = f"🏆 PLAYOFF MATCHDAY: {league_name.upper()}"
+        headline = f"🏆 {league_name.upper()} PLAYOFFS"
     else:
-        headline = f"⚔️ MATCHDAY: {league_name.upper()}"
+        headline = f"⚔️ {league_name.upper()} MATCHDAY"
 
     meta_bits = [date_tag]
     if standing:
-        meta_bits.append(f"Standing {standing}")
+        meta_bits.append(f"Rank {standing}")
     if prize:
-        meta_bits.append(f"💰 {prize} Prize" if "prize" not in prize.lower() else f"💰 {prize}")
+        meta_bits.append(f"💰 {prize}")
 
     lines: List[str] = [
-        f"# {headline}",
+        f"## {headline}",
         f"-# {'  •  '.join(meta_bits)}",
         "",
     ]
@@ -212,12 +210,12 @@ def build_announcement_embed(
         lines.extend([intro, ""])
 
     if format_block:
-        fmt_title = "⚡ FINAL MATCH FORMAT" if event_type == "final" else "⚡ PLAYOFF FORMAT"
+        fmt_title = "⚡ FINAL FORMAT" if event_type == "final" else "⚡ PLAYOFF FORMAT"
         lines.extend([f"### {fmt_title}", format_block, ""])
 
     lines.extend(
         [
-            f"📋 **STARTERS & SUBS:** Check your scheduled starting spot in <#{STARTER_SCHEDULE_THREAD_ID}>. Even if you aren't listed to start today, please stay ready on the bench as a sub in case a scheduled starter has to call off — next man up!",
+            f"📋 **Starters & Subs:** Check your starting spot in <#{STARTER_SCHEDULE_THREAD_ID}>. Even if you aren't starting today, please stay ready on the bench in case a starter calls off — next man up!",
             "",
         ]
     )
@@ -225,7 +223,7 @@ def build_announcement_embed(
     if reserves_on:
         lines.extend(
             [
-                "🙌 **SHOUTOUT TO OUR RESERVES:** Huge appreciation to our reserves for staying ready and supporting the squad — every starter spot is earned, and you are always considered when you step in based on availability and performance.",
+                "🙌 **Reserves:** Huge respect to our reserves for staying ready and backing the squad — every spot is earned, and you're always in the mix when you step up.",
                 "",
             ]
         )
@@ -246,34 +244,31 @@ def build_announcement_embed(
     fixture_ref = f"<#{fixture_ch_id}>" if fixture_ch_id else "Match Schedule"
     streams_ref = streams_ch.mention if streams_ch else "`#live-streams`"
 
-    lines.append("### ⚠️ MANDATORY MATCHDAY REQUIREMENTS")
+    lines.append("━━━━━━━━━━━━━━")
+    lines.append("### ⚠️ MATCHDAY REQUIREMENTS")
     if chk.get("builds"):
-        lines.append(f"📏 **Player Builds:** {chk['builds']}")
+        lines.append(f"📏 **Builds:** {chk['builds']}")
     if chk.get("kickoff"):
-        lines.append(f"⏳ **Kickoff & Grace Period:** {chk['kickoff']}")
+        lines.append(f"⏳ **Grace:** {chk['kickoff']}")
     if chk.get("minimums"):
-        lines.append(f"⚖️ **Minimums & Lineups:** {chk['minimums']}")
+        lines.append(f"⚖️ **Minimums:** {chk['minimums']}")
     if chk.get("subs_exploits"):
-        lines.append(f"🚫 **In-Game Rules:** {chk['subs_exploits']}")
+        lines.append(f"🚫 **Gameplay:** {chk['subs_exploits']}")
     if chk.get("lobby"):
-        lines.append(f"🔌 **Hosting & Restarts:** {chk['lobby']}")
+        lines.append(f"🔌 **Lobby:** {chk['lobby']}")
 
     lines.append(
-        f"⏱️ **Warm-Up & Next Man Up:** Warm-up starts at {warmup_display}. If you're listed in {scoreboard_ref} and fail to show or communicate, a reserve steps straight in."
+        f"⏱️ **Warm-Up:** Starts at {warmup_display}. No-show from {scoreboard_ref} = reserve steps straight in."
     )
     if chk.get("streaming"):
-        lines.append(f"📹 **Streaming:** {chk['streaming']} Drop links in {streams_ref}.")
+        lines.append(f"📹 **Stream:** {chk['streaming']} Post links in {streams_ref}.")
     else:
-        lines.append(f"📹 **Streaming:** At least one player must stream from 0:00 to full time — drop links in {streams_ref}.")
+        lines.append(f"📹 **Stream:** 1+ player must stream 0:00–FT — post links in {streams_ref}.")
 
-    lines.append(
-        f"📋 **RSVP & Rules:** Confirm availability in <#{avail_ch_id}> and review {rules_ref} before kickoff."
-    )
-    lines.append(
-        "🔒 **Match Commitment:** Do NOT leave mid-session. If you RSVP'd to play, stay locked in through the final whistle."
-    )
+    lines.append(f"📋 **RSVP & Rules:** Log in <#{avail_ch_id}> · Read {rules_ref}.")
+    lines.append("🔒 **Commitment:** Don't leave mid-session — stay locked in through the final whistle.")
 
-    lines.extend(["", "━━━━━━━━━━━━━━━━━━━━", ""])
+    lines.extend(["", "━━━━━━━━━━━━━━"])
     lines.append(f"### ⚽ {day_name.upper()}'S FIXTURES ({fixture_ref})")
     lines.append(f"• **Warm-Up:** {warmup_display}")
     lines.append("")
@@ -313,9 +308,9 @@ def build_announcement_embed(
     embed = discord.Embed(description=desc, color=ROYAL_GOLD)
     icon_url = guild.icon.url if (guild and guild.icon) else None
     author_lbl = (
-        f"NEXUS ROYALS FC  —  {league_name.upper()} ANNOUNCEMENT (PREVIEW)"
+        f"NEXUS ROYALS FC  •  {league_name.upper()} (PREVIEW)"
         if is_preview
-        else f"NEXUS ROYALS FC  —  {league_name.upper()} MATCHDAY"
+        else f"NEXUS ROYALS FC  •  {league_name.upper()}"
     )
     embed.set_author(name=author_lbl, icon_url=icon_url)
     embed.set_footer(
@@ -340,7 +335,7 @@ class AnnounceEditModal(discord.ui.Modal, title="Edit Matchday Announcement"):
     )
     format_input = discord.ui.TextInput(
         label="Optional Format / Tiebreaker Note",
-        placeholder="Leave blank for regular season, or enter Final/Playoff format details",
+        placeholder="Leave blank for regular season, or enter Final/Playoff format",
         style=discord.TextStyle.paragraph,
         required=False,
         max_length=400,
@@ -366,40 +361,73 @@ class AnnounceEditModal(discord.ui.Modal, title="Edit Matchday Announcement"):
 
 
 class AnnouncePreviewView(discord.ui.View):
-    def __init__(self, cog: "AnnouncementsCog", target_channel_id: int, draft: Dict[str, Any]):
+    def __init__(
+        self,
+        cog: "AnnouncementsCog",
+        announce_channel_id: int,
+        main_channel_id: Optional[int],
+        draft: Dict[str, Any],
+    ):
         super().__init__(timeout=600)
         self.cog = cog
-        self.target_channel_id = target_channel_id
+        self.announce_channel_id = announce_channel_id
+        self.main_channel_id = main_channel_id
         self.draft = draft
         self._build_items()
 
     def header_text(self, guild: Optional[discord.Guild]) -> str:
-        ch = guild.get_channel(self.target_channel_id) if guild else None
-        ch_lbl = ch.mention if ch else "**Unknown Channel**"
+        ann_ch = guild.get_channel(self.announce_channel_id) if guild else None
+        main_ch = guild.get_channel(self.main_channel_id) if (guild and self.main_channel_id) else None
+        post_main = bool(self.draft.get("post_main_chat", True)) and main_ch is not None and main_ch.id != self.announce_channel_id
+
+        ann_lbl = ann_ch.mention if ann_ch else "**Unknown**"
+        target_lbl = f"{ann_lbl} + {main_ch.mention}" if post_main else ann_lbl
+
         ping_on = bool(self.draft.get("ping_comp", True))
-        ping_lbl = _find_comp_role_mention(guild) if ping_on else "`No Ping (Silent)`"
+        if ping_on:
+            ping_lbl = f"{_find_comp_role_mention(guild)} (in {ann_lbl})" if post_main else _find_comp_role_mention(guild)
+        else:
+            ping_lbl = "`No Ping`"
+
         lg_match = get_league_profile(self.draft.get("league_name", ""))
-        rules_status = f"`{lg_match['code']}` rules auto-synced" if lg_match else "No matching rulebook in `/leaguerules`"
+        rules_status = f"`{lg_match['code']}` rules synced" if lg_match else "No matching rulebook"
         return (
-            f"**Matchday Announcement Preview**\n"
-            f"• **Target:** {ch_lbl}  ·  **Ping:** {ping_lbl}\n"
-            f"• **Synced:** Fixtures from `#match-schedule` · {rules_status}\n"
-            "-# Review below and tap **Post Announcement** when ready:"
+            f"**Matchday Preview**\n"
+            f"• **Channels:** {target_lbl}\n"
+            f"• **Ping:** {ping_lbl} · {rules_status}\n"
+            "-# Review on phone below, then tap **Post** when ready:"
         )
 
     def _build_items(self) -> None:
         self.clear_items()
-        btn_post = discord.ui.Button(label="Post Announcement", style=discord.ButtonStyle.success, row=0)
+        post_main = bool(self.draft.get("post_main_chat", True)) and (
+            self.main_channel_id is not None and self.main_channel_id != self.announce_channel_id
+        )
+
+        btn_post = discord.ui.Button(
+            label="Post to Both" if post_main else "Post Announce",
+            style=discord.ButtonStyle.success,
+            row=0,
+        )
         btn_post.callback = self._on_post
         self.add_item(btn_post)
 
-        btn_edit = discord.ui.Button(label="Edit Intro", style=discord.ButtonStyle.secondary, row=0)
+        btn_edit = discord.ui.Button(label="Edit", style=discord.ButtonStyle.secondary, row=0)
         btn_edit.callback = self._on_edit
         self.add_item(btn_edit)
 
         btn_cancel = discord.ui.Button(label="Discard", style=discord.ButtonStyle.danger, row=0)
         btn_cancel.callback = self._on_discard
         self.add_item(btn_cancel)
+
+        btn_main = discord.ui.Button(
+            label=f"Main Chat: {'ON' if post_main else 'OFF'}",
+            style=discord.ButtonStyle.secondary,
+            disabled=(self.main_channel_id is None or self.main_channel_id == self.announce_channel_id),
+            row=1,
+        )
+        btn_main.callback = self._on_toggle_main
+        self.add_item(btn_main)
 
         res_on = bool(self.draft.get("reserves_shoutout", True))
         btn_res = discord.ui.Button(
@@ -412,7 +440,7 @@ class AnnouncePreviewView(discord.ui.View):
 
         ping_on = bool(self.draft.get("ping_comp", True))
         btn_ping = discord.ui.Button(
-            label=f"Ping @Comp: {'ON' if ping_on else 'OFF'}",
+            label=f"Ping: {'ON' if ping_on else 'OFF'}",
             style=discord.ButtonStyle.secondary,
             row=1,
         )
@@ -422,25 +450,42 @@ class AnnouncePreviewView(discord.ui.View):
     async def _on_post(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
         guild = interaction.guild
-        ch = guild.get_channel(self.target_channel_id) if guild else None
-        if not isinstance(ch, discord.TextChannel):
+        ann_ch = guild.get_channel(self.announce_channel_id) if guild else None
+        if not isinstance(ann_ch, discord.TextChannel):
             await interaction.edit_original_response(content="Could not find target announcement channel.", embed=None, view=None)
             return
 
         embed = build_announcement_embed(self.draft, guild, is_preview=False)
         ping_on = bool(self.draft.get("ping_comp", True))
-        content = _find_comp_role_mention(guild) if ping_on else None
-        mentions = discord.AllowedMentions(roles=True, users=False, everyone=False) if ping_on else discord.AllowedMentions.none()
+        ping_content = _find_comp_role_mention(guild) if ping_on else None
+        ping_mentions = discord.AllowedMentions(roles=True, users=False, everyone=False) if ping_on else discord.AllowedMentions.none()
 
-        sent = await ch.send(content=content, embed=embed, allowed_mentions=mentions)
+        sent_ann = await ann_ch.send(content=ping_content, embed=embed, allowed_mentions=ping_mentions)
+        posted_notes = [f"{ann_ch.mention} (`{sent_ann.id}`)"]
+
+        post_main = bool(self.draft.get("post_main_chat", True))
+        main_ch = guild.get_channel(self.main_channel_id) if (guild and self.main_channel_id) else None
+        if post_main and isinstance(main_ch, discord.TextChannel) and main_ch.id != ann_ch.id:
+            try:
+                sent_main = await main_ch.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+                posted_notes.append(f"{main_ch.mention} (`{sent_main.id}`)")
+            except Exception as exc:
+                posted_notes.append(f"⚠️ Failed in {main_ch.mention}: `{exc}`")
+
         await interaction.edit_original_response(
-            content=f"Posted **{self.draft['league_name']} ({self.draft['day_name']})** announcement in {ch.mention} (Message ID `{sent.id}`).",
+            content=f"Posted **{self.draft['league_name']} ({self.draft['day_name']})** to: " + " and ".join(posted_notes) + ".",
             embed=None,
             view=None,
         )
 
     async def _on_edit(self, interaction: discord.Interaction):
         await interaction.response.send_modal(AnnounceEditModal(self))
+
+    async def _on_toggle_main(self, interaction: discord.Interaction):
+        self.draft["post_main_chat"] = not self.draft.get("post_main_chat", True)
+        self._build_items()
+        embed = build_announcement_embed(self.draft, interaction.guild, is_preview=True)
+        await interaction.response.edit_message(content=self.header_text(interaction.guild), embed=embed, view=self)
 
     async def _on_toggle_reserves(self, interaction: discord.Interaction):
         self.draft["reserves_shoutout"] = not self.draft.get("reserves_shoutout", True)
@@ -496,28 +541,51 @@ class AnnouncementsCog(commands.Cog):
             return fallback
         return None
 
-    @announce_group.command(name="channel", description="Set the default channel where Matchday Announcements post")
-    @app_commands.describe(channel="Your server's Announcements channel")
-    async def announce_channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
+    def _resolve_main_channel(self, guild: discord.Guild) -> Optional[discord.TextChannel]:
+        gcfg = (self.config.get("guilds") or {}).get(str(guild.id), {})
+        cid = gcfg.get("main_channel_id")
+        if cid:
+            ch = guild.get_channel(int(cid))
+            if isinstance(ch, discord.TextChannel):
+                return ch
+        return _find_channel_by_keywords(guild, MAIN_CHANNEL_KEYWORDS)
+
+    @announce_group.command(name="channel", description="Set the default Announcements and Main Chat channels")
+    @app_commands.describe(
+        channel="Your server's Announcements channel",
+        main_chat="Optional Main Chat channel (defaults to #club-chat)",
+    )
+    async def announce_channel(
+        self,
+        interaction: discord.Interaction,
+        channel: discord.TextChannel,
+        main_chat: Optional[discord.TextChannel] = None,
+    ):
         if not _is_admin(interaction.user):
             await interaction.response.send_message("Club Management only.", ephemeral=True)
             return
-        self.config.setdefault("guilds", {}).setdefault(str(interaction.guild_id), {})["channel_id"] = str(channel.id)
+        gcfg = self.config.setdefault("guilds", {}).setdefault(str(interaction.guild_id), {})
+        gcfg["channel_id"] = str(channel.id)
+        if main_chat is not None:
+            gcfg["main_channel_id"] = str(main_chat.id)
         self._save_config()
+
+        resolved_main = self._resolve_main_channel(interaction.guild) if interaction.guild else None
+        main_lbl = resolved_main.mention if resolved_main else "*Not set*"
         await interaction.response.send_message(
-            f"Default Matchday Announcements channel set to {channel.mention}.",
+            f"Saved Matchday Announcement channels:\n• **Announcements:** {channel.mention}\n• **Main Chat:** {main_lbl}",
             ephemeral=True,
         )
 
     @announce_group.command(
         name="matchday",
-        description="Auto-pull fixtures from #match-schedule & league rules into a ready-to-post announcement",
+        description="Auto-pull fixtures from #match-schedule & league rules into a mobile-ready announcement",
     )
     @app_commands.describe(
-        day="Matchday to pull from schedule_data.json (defaults to today in EST)",
+        day="Matchday to pull from schedule (defaults to today in EST)",
         event_type="Regular Season, Playoffs, or Final layout",
         warmup="Optional warm-up time in EST (defaults to 30 mins before Game 1)",
-        channel="Optional channel override (defaults to your Announcements channel)",
+        channel="Optional announcements channel override",
     )
     @app_commands.choices(
         day=[app_commands.Choice(name="Today (Auto EST)", value="TODAY")]
@@ -554,9 +622,10 @@ class AnnouncementsCog(commands.Cog):
                 sched_cfg = None
         if not sched_cfg:
             sched_cfg = _load_schedule_guild(guild.id)
+
         if not sched_cfg:
             await interaction.response.send_message(
-                "No schedule found in `schedule_data.json` yet. Add matches with `/schedule add_match` first.",
+                "No schedule found yet. Add matches with `/schedule add_match` first.",
                 ephemeral=True,
             )
             return
@@ -579,13 +648,15 @@ class AnnouncementsCog(commands.Cog):
             )
             return
 
-        target_ch = channel or self._resolve_announce_channel(guild, interaction.channel)
-        if not target_ch:
+        ann_ch = channel or self._resolve_announce_channel(guild, interaction.channel)
+        if not ann_ch:
             await interaction.response.send_message(
                 "Could not find your Announcements channel. Set it once with `/announce channel`.",
                 ephemeral=True,
             )
             return
+
+        main_ch = self._resolve_main_channel(guild)
 
         league_name = (day_data.get("league") or "Matchday").strip()
         lg_meta = _find_active_league_meta(sched_cfg, league_name) or {}
@@ -619,9 +690,10 @@ class AnnouncementsCog(commands.Cog):
             "format_block": _default_format_block(ev_type),
             "reserves_shoutout": True,
             "ping_comp": True,
+            "post_main_chat": True,
         }
 
-        view = AnnouncePreviewView(self, target_ch.id, draft)
+        view = AnnouncePreviewView(self, ann_ch.id, main_ch.id if main_ch else None, draft)
         embed = build_announcement_embed(draft, guild, is_preview=True)
         await interaction.response.send_message(
             content=view.header_text(guild),

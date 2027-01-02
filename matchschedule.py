@@ -2,7 +2,7 @@ import copy
 import json
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
@@ -331,6 +331,494 @@ def build_league_history_view(cfg: dict, code: str) -> Optional[discord.ui.View]
         )
     )
     return view
+
+
+
+
+BUILDER_LEAGUES: List[Tuple[str, str]] = [
+    ("PCA", "PCA League"),
+    ("NAPC", "NAPC Sunday Circuit"),
+    ("DPL", "DPL League"),
+    ("NACL Pro", "NACL Pro League"),
+    ("NACL-CAS", "NACL Casual League"),
+    ("NAL", "North American League"),
+]
+
+BUILDER_TIME_SLOTS: List[str] = [
+    "6:30 PM", "7:00 PM", "7:30 PM", "7:45 PM",
+    "8:00 PM", "8:15 PM", "8:30 PM", "8:45 PM",
+    "9:00 PM", "9:15 PM", "9:30 PM", "9:45 PM",
+    "10:00 PM", "10:15 PM", "10:30 PM", "10:45 PM",
+    "11:00 PM", "11:15 PM", "11:30 PM",
+]
+
+
+def _collect_saved_opponents(cfg: dict) -> List[str]:
+    """Gather unique opponent names from saved list, current week, and archived history."""
+    seen_lower = set()
+    teams: List[str] = []
+
+    def _add(name: str) -> None:
+        clean = (name or "").strip()
+        if not clean or clean.lower() in ("tbd", "forfeit (ff)", "forfeit", "ff"):
+            return
+        low = clean.lower()
+        if low not in seen_lower:
+            seen_lower.add(low)
+            teams.append(clean)
+
+    for t in cfg.get("saved_opponents") or []:
+        _add(t)
+    for d in (cfg.get("days") or {}).values():
+        for m in (d or {}).get("matches") or []:
+            if (m.get("home_away") or "").lower() != "ff":
+                _add(m.get("opponent", ""))
+    for snap in cfg.get("history") or []:
+        for d in (snap.get("days") or {}).values():
+            for m in (d or {}).get("matches") or []:
+                if (m.get("home_away") or "").lower() != "ff":
+                    _add(m.get("opponent", ""))
+
+    teams.sort(key=lambda s: s.lower())
+    cfg["saved_opponents"] = teams
+    return teams
+
+
+class MatchBuilderModal(discord.ui.Modal, title="Team Name & Match Note"):
+    opponent_input = discord.ui.TextInput(
+        label="Opponent Club Name",
+        placeholder="e.g. Real Vendetta",
+        style=discord.TextStyle.short,
+        required=True,
+        max_length=80,
+    )
+    note_input = discord.ui.TextInput(
+        label="Optional Match Note",
+        placeholder="e.g. Game 1, Playoff Leg 2, or leave blank",
+        style=discord.TextStyle.short,
+        required=False,
+        max_length=100,
+    )
+    custom_time_input = discord.ui.TextInput(
+        label="Optional Custom Time (EST)",
+        placeholder="Leave blank to use dropdown time, or e.g. 8:20 PM",
+        style=discord.TextStyle.short,
+        required=False,
+        max_length=20,
+    )
+
+    def __init__(self, builder_view: "MatchBuilderView"):
+        super().__init__()
+        self.builder_view = builder_view
+        if builder_view.opponent and builder_view.opponent != "Forfeit (FF)":
+            self.opponent_input.default = builder_view.opponent
+        if builder_view.note:
+            self.note_input.default = builder_view.note
+
+    async def on_submit(self, interaction: discord.Interaction):
+        bv = self.builder_view
+        opp = self.opponent_input.value.strip()
+        bv.opponent = opp
+        bv.note = (self.note_input.value or "").strip()
+        if bv.home_away == "FF" and opp.lower() not in ("forfeit (ff)", "forfeit", "ff"):
+            bv.home_away = "Home"
+
+        custom_t = (self.custom_time_input.value or "").strip()
+        if custom_t:
+            test_ts = _parse_est_timestamp(bv.date_iso, custom_t)
+            if test_ts is not None:
+                dt_obj = datetime.fromtimestamp(test_ts, tz=EST_TZ)
+                bv.time_est = dt_obj.strftime("%I:%M %p").lstrip("0")
+                bv.notice = f"Set team to **{opp}** and time to **{bv.time_est} EST**."
+            else:
+                bv.notice = f"Set team to **{opp}** (ignored invalid custom time `{custom_t}`)."
+        else:
+            bv.notice = f"Selected **{opp}** — tap **Save & Sync** when ready."
+
+        cfg = bv.cog._guild_cfg(interaction.guild)
+        saved = _collect_saved_opponents(cfg)
+        if opp.lower() not in {x.lower() for x in saved}:
+            cfg.setdefault("saved_opponents", []).append(opp)
+            bv.cog._save_data()
+
+        bv._build_items(cfg)
+        await interaction.response.edit_message(embed=bv.build_embed(cfg), view=bv)
+
+
+class RemoveMatchView(discord.ui.View):
+    def __init__(self, builder_view: "MatchBuilderView", cfg: dict):
+        super().__init__(timeout=600)
+        self.builder_view = builder_view
+        self.entries: List[Tuple[str, int, dict]] = []
+
+        days_map = cfg.get("days") or {}
+        for day_name in DAY_ORDER:
+            d = days_map.get(day_name)
+            if not isinstance(d, dict):
+                continue
+            for idx, m in enumerate(d.get("matches") or []):
+                self.entries.append((day_name, idx, m))
+
+        opts: List[discord.SelectOption] = []
+        for i, (day_name, _, m) in enumerate(self.entries[:25]):
+            day_s = DAY_ABBR.get(day_name, day_name[:3].upper())
+            lg = m.get("league") or (days_map.get(day_name) or {}).get("league") or ""
+            lbl = f"{day_s} • {m.get('time_label', 'TBD')} — {m.get('opponent', 'TBD')}"
+            desc = f"{lg} ({m.get('home_away', 'Home')})"
+            opts.append(discord.SelectOption(label=lbl[:100], value=str(i), description=desc[:100]))
+
+        if opts:
+            sel = discord.ui.Select(
+                placeholder="Select a scheduled match to remove…",
+                min_values=1,
+                max_values=1,
+                options=opts,
+                row=0,
+            )
+            sel.callback = self._on_remove
+            self.add_item(sel)
+
+        btn_back = discord.ui.Button(label="Back to Match Builder", style=discord.ButtonStyle.secondary, row=1)
+        btn_back.callback = self._on_back
+        self.add_item(btn_back)
+
+    async def _on_remove(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        bv = self.builder_view
+        cfg = bv.cog._guild_cfg(interaction.guild)
+        pick = int(interaction.data["values"][0])
+        if 0 <= pick < len(self.entries):
+            day_name, m_idx, m_obj = self.entries[pick]
+            day_entry = (cfg.get("days") or {}).get(day_name)
+            if day_entry and 0 <= m_idx < len(day_entry.get("matches") or []):
+                removed = day_entry["matches"].pop(m_idx)
+                if not day_entry["matches"] and not (day_entry.get("tbd_text") or "").strip():
+                    cfg["days"].pop(day_name, None)
+                bv.cog._save_data()
+                await bv._sync_live_boards(interaction.guild, cfg)
+                bv.notice = f"🗑️ Removed **{day_name} {removed.get('time_label')}** vs **{removed.get('opponent')}** and synced live boards."
+
+        bv._build_items(cfg)
+        await interaction.edit_original_response(embed=bv.build_embed(cfg), view=bv)
+
+    async def _on_back(self, interaction: discord.Interaction):
+        bv = self.builder_view
+        cfg = bv.cog._guild_cfg(interaction.guild)
+        bv._build_items(cfg)
+        await interaction.response.edit_message(embed=bv.build_embed(cfg), view=bv)
+
+
+class MatchBuilderView(discord.ui.View):
+    def __init__(self, cog: "ScheduleCog", guild: discord.Guild, default_league: str = "PCA"):
+        super().__init__(timeout=900)
+        self.cog = cog
+        self.guild = guild
+
+        now_est = datetime.now(EST_TZ)
+        self.league: str = default_league
+        self.date_iso: str = now_est.strftime("%Y-%m-%d")
+        self.time_est: str = "9:00 PM"
+        self.opponent: str = ""
+        self.home_away: str = "Home"
+        self.note: str = ""
+        self.notice: str = ""
+
+        cfg = self.cog._guild_cfg(guild)
+        self._build_items(cfg)
+
+    def _date_choices(self) -> List[Tuple[str, str, str]]:
+        """Return 14 days starting from today in EST: (iso, label, day_name)."""
+        base = datetime.now(EST_TZ).replace(hour=12, minute=0, second=0, microsecond=0)
+        out: List[Tuple[str, str, str]] = []
+        for offset in range(14):
+            dt = base + timedelta(days=offset)
+            iso = dt.strftime("%Y-%m-%d")
+            day_name = dt.strftime("%A")
+            short_d = DAY_ABBR.get(day_name, day_name[:3].upper())
+            mon_d = dt.strftime("%b %d").replace(" 0", " ")
+            prefix = "Today • " if offset == 0 else ("Tomorrow • " if offset == 1 else "")
+            out.append((iso, f"{prefix}{short_d}, {mon_d}", day_name))
+        return out
+
+    def build_embed(self, cfg: dict) -> discord.Embed:
+        ts = _parse_est_timestamp(self.date_iso, self.time_est)
+        dt_obj = datetime.fromtimestamp(ts, tz=EST_TZ) if ts else datetime.now(EST_TZ)
+        day_name = dt_obj.strftime("%A")
+        date_label = dt_obj.strftime("%b %d").replace(" 0", " ").upper()
+        time_display = f"**{self.time_est} EST** • <t:{ts}:t> (<t:{ts}:R>)" if ts else f"**{self.time_est} EST**"
+
+        opp_display = f"**{self.opponent}**" if self.opponent else "*Select or type an opponent below*"
+        lines = [
+            "## 🛠️ QUICK MATCH BUILDER",
+            f"-# Active Week: **{cfg.get('week_label', 'This Week')}**  •  Auto-syncs `#match-schedule` & `#...-fixture`",
+            "━━━━━━━━━━━━━━",
+            f"• **League:** `{self.league}`",
+            f"• **Date:** **{day_name}, {date_label}** (`{self.date_iso}`)",
+            f"• **Kickoff:** {time_display}",
+            f"• **Opponent:** {opp_display}",
+            f"• **Side:** `{self.home_away}`" + (f"  •  **Note:** *{self.note}*" if self.note else ""),
+        ]
+
+        day_existing = ((cfg.get("days") or {}).get(day_name) or {}).get("matches") or []
+        if day_existing:
+            lines.extend(["", f"### 📅 Already on {day_name} ({date_label})"])
+            for m in sorted(day_existing, key=lambda x: int(x.get("timestamp") or 0)):
+                lg_tag = f" `[{m['league']}]`" if m.get("league") else ""
+                lines.append(f"• **{m.get('time_label')}** — {m.get('opponent')} *({m.get('home_away')})*{lg_tag}")
+
+        if self.notice:
+            lines.extend(["", f"━━━━━━━━━━━━━━
+{self.notice}"])
+
+        embed = discord.Embed(description="
+".join(lines), color=ROYAL_GOLD)
+        icon_url = self.guild.icon.url if self.guild.icon else None
+        embed.set_author(name="NEXUS ROYALS FC  •  SCHEDULE MANAGER", icon_url=icon_url)
+        embed.set_footer(text="Pick from dropdowns below, then tap Save & Sync", icon_url=icon_url)
+        return embed
+
+    def _build_items(self, cfg: dict) -> None:
+        self.clear_items()
+
+        # Row 0: League Select
+        lg_opts = [
+            discord.SelectOption(
+                label=f"{code} — {title}",
+                value=code,
+                default=(code.lower() == self.league.lower()),
+            )
+            for code, title in BUILDER_LEAGUES
+        ]
+        sel_lg = discord.ui.Select(placeholder="1. Choose League…", options=lg_opts, row=0)
+        sel_lg.callback = self._on_league
+        self.add_item(sel_lg)
+
+        # Row 1: Date Select
+        date_opts = [
+            discord.SelectOption(
+                label=lbl,
+                value=iso,
+                description=iso,
+                default=(iso == self.date_iso),
+            )
+            for iso, lbl, _ in self._date_choices()
+        ]
+        sel_date = discord.ui.Select(placeholder="2. Choose Match Date…", options=date_opts, row=1)
+        sel_date.callback = self._on_date
+        self.add_item(sel_date)
+
+        # Row 2: Kickoff Time Select (EST)
+        time_slots = list(BUILDER_TIME_SLOTS)
+        if self.time_est not in time_slots:
+            time_slots = [self.time_est] + time_slots[:24]
+        time_opts = [
+            discord.SelectOption(
+                label=f"{t} EST",
+                value=t,
+                default=(t == self.time_est),
+            )
+            for t in time_slots[:25]
+        ]
+        sel_time = discord.ui.Select(placeholder="3. Choose Kickoff Time (EST)…", options=time_opts, row=2)
+        sel_time.callback = self._on_time
+        self.add_item(sel_time)
+
+        # Row 3: Opponent Select (Type New + FF + Saved Teams)
+        saved_teams = _collect_saved_opponents(cfg)
+        opp_opts: List[discord.SelectOption] = [
+            discord.SelectOption(
+                label="✍️ Type New Team Name…",
+                value="__NEW__",
+                description="Open text box to enter & save a new opponent club",
+            ),
+            discord.SelectOption(
+                label="⏭️ Forfeit (FF) / Bye Slot",
+                value="__FF__",
+                description="Mark this time slot as a Forfeit or Bye break",
+                default=(self.home_away == "FF"),
+            ),
+        ]
+        for team in saved_teams[:23]:
+            opp_opts.append(
+                discord.SelectOption(
+                    label=team[:100],
+                    value=team[:100],
+                    default=(self.home_away != "FF" and team.lower() == self.opponent.lower()),
+                )
+            )
+        sel_opp = discord.ui.Select(placeholder="4. Choose Opponent (or Type New)…", options=opp_opts, row=3)
+        sel_opp.callback = self._on_opponent
+        self.add_item(sel_opp)
+
+        # Row 4: Action Buttons
+        btn_side = discord.ui.Button(
+            label=f"Side: {self.home_away}",
+            style=discord.ButtonStyle.primary,
+            row=4,
+        )
+        btn_side.callback = self._on_cycle_side
+        self.add_item(btn_side)
+
+        btn_modal = discord.ui.Button(
+            label="Team / Note",
+            style=discord.ButtonStyle.secondary,
+            row=4,
+        )
+        btn_modal.callback = self._on_open_modal
+        self.add_item(btn_modal)
+
+        btn_save = discord.ui.Button(
+            label="Save & Sync",
+            style=discord.ButtonStyle.success,
+            row=4,
+        )
+        btn_save.callback = self._on_save
+        self.add_item(btn_save)
+
+        has_any_matches = any((d or {}).get("matches") for d in (cfg.get("days") or {}).values())
+        btn_rem = discord.ui.Button(
+            label="Remove Match",
+            style=discord.ButtonStyle.danger,
+            disabled=not has_any_matches,
+            row=4,
+        )
+        btn_rem.callback = self._on_open_remove
+        self.add_item(btn_rem)
+
+    async def _on_league(self, interaction: discord.Interaction):
+        self.league = interaction.data["values"][0]
+        self.notice = ""
+        cfg = self.cog._guild_cfg(interaction.guild)
+        self._build_items(cfg)
+        await interaction.response.edit_message(embed=self.build_embed(cfg), view=self)
+
+    async def _on_date(self, interaction: discord.Interaction):
+        self.date_iso = interaction.data["values"][0]
+        self.notice = ""
+        cfg = self.cog._guild_cfg(interaction.guild)
+        self._build_items(cfg)
+        await interaction.response.edit_message(embed=self.build_embed(cfg), view=self)
+
+    async def _on_time(self, interaction: discord.Interaction):
+        self.time_est = interaction.data["values"][0]
+        self.notice = ""
+        cfg = self.cog._guild_cfg(interaction.guild)
+        self._build_items(cfg)
+        await interaction.response.edit_message(embed=self.build_embed(cfg), view=self)
+
+    async def _on_opponent(self, interaction: discord.Interaction):
+        val = interaction.data["values"][0]
+        if val == "__NEW__":
+            await interaction.response.send_modal(MatchBuilderModal(self))
+            return
+        cfg = self.cog._guild_cfg(interaction.guild)
+        if val == "__FF__":
+            self.opponent = "Forfeit (FF)"
+            self.home_away = "FF"
+            if not self.note:
+                self.note = "No match — break before next game"
+            self.notice = "Selected **Forfeit (FF)** slot."
+        else:
+            self.opponent = val
+            if self.home_away == "FF":
+                self.home_away = "Home"
+                if self.note == "No match — break before next game":
+                    self.note = ""
+            self.notice = f"Selected **{val}**."
+        self._build_items(cfg)
+        await interaction.response.edit_message(embed=self.build_embed(cfg), view=self)
+
+    async def _on_cycle_side(self, interaction: discord.Interaction):
+        order = ["Home", "Away", "Neutral", "FF"]
+        nxt = order[(order.index(self.home_away) + 1) % len(order)] if self.home_away in order else "Home"
+        self.home_away = nxt
+        if nxt == "FF" and not self.opponent:
+            self.opponent = "Forfeit (FF)"
+        self.notice = ""
+        cfg = self.cog._guild_cfg(interaction.guild)
+        self._build_items(cfg)
+        await interaction.response.edit_message(embed=self.build_embed(cfg), view=self)
+
+    async def _on_open_modal(self, interaction: discord.Interaction):
+        await interaction.response.send_modal(MatchBuilderModal(self))
+
+    async def _on_open_remove(self, interaction: discord.Interaction):
+        cfg = self.cog._guild_cfg(interaction.guild)
+        rview = RemoveMatchView(self, cfg)
+        await interaction.response.edit_message(embed=self.build_embed(cfg), view=rview)
+
+    async def _sync_live_boards(self, guild: discord.Guild, cfg: dict) -> None:
+        """Edit the live #match-schedule post + all league #...-fixture boards silently in-place."""
+        target = guild.get_channel(int(cfg.get("channel_id", DEFAULT_SCHEDULE_CHANNEL_ID)))
+        mid = cfg.get("last_message_id")
+        if isinstance(target, discord.TextChannel) and mid:
+            try:
+                msg = await target.fetch_message(int(mid))
+                embed = self.cog.build_schedule_embed(cfg, guild=guild)
+                view = build_schedule_history_view(cfg)
+                await msg.edit(embed=embed, view=view)
+            except Exception:
+                pass
+        await self.cog.sync_all_league_boards(guild, cfg, force_new=False)
+
+    async def _on_save(self, interaction: discord.Interaction):
+        if not self.opponent:
+            await interaction.response.send_modal(MatchBuilderModal(self))
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        ts = _parse_est_timestamp(self.date_iso, self.time_est)
+        if ts is None:
+            self.notice = "⚠️ Could not parse date/time."
+            cfg = self.cog._guild_cfg(interaction.guild)
+            await interaction.edit_original_response(embed=self.build_embed(cfg), view=self)
+            return
+
+        dt_obj = datetime.fromtimestamp(ts, tz=EST_TZ)
+        day_name = dt_obj.strftime("%A")
+        date_label = dt_obj.strftime("%b %d").replace(" 0", " ").upper()
+        time_label = dt_obj.strftime("%I:%M %p EST").lstrip("0")
+
+        cfg = self.cog._guild_cfg(interaction.guild)
+        days = cfg.setdefault("days", {})
+        entry = days.setdefault(
+            day_name,
+            {"date_label": date_label, "league": self.league, "matches": [], "tbd_text": ""},
+        )
+        entry["date_label"] = date_label
+        if not entry.get("matches"):
+            entry["league"] = self.league
+        entry["tbd_text"] = ""
+        entry.setdefault("matches", []).append(
+            {
+                "time_label": time_label,
+                "timestamp": ts,
+                "opponent": self.opponent,
+                "home_away": self.home_away,
+                "note": self.note,
+                "league": self.league,
+            }
+        )
+        entry["matches"].sort(key=lambda x: int(x.get("timestamp") or 0))
+        _collect_saved_opponents(cfg)
+        self.cog._save_data()
+
+        await self._sync_live_boards(interaction.guild, cfg)
+
+        saved_opp = self.opponent
+        saved_time = time_label
+        # Advance time slot by +30 mins automatically for multi-game matchdays
+        if self.time_est in BUILDER_TIME_SLOTS:
+            cur_i = BUILDER_TIME_SLOTS.index(self.time_est)
+            for cand in BUILDER_TIME_SLOTS[cur_i + 1:]:
+                cand_ts = _parse_est_timestamp(self.date_iso, cand)
+                if cand_ts and cand_ts - ts >= 1800:
+                    self.time_est = cand
+                    break
+        self.note = ""
+        self.notice = f"✅ Saved **{day_name} ({date_label}) • {saved_time}** vs **{saved_opp}** ({self.home_away}) and synced live boards! Pick your next match or dismiss."
+        self._build_items(cfg)
+        await interaction.edit_original_response(embed=self.build_embed(cfg), view=self)
 
 
 class ScheduleCog(commands.Cog):
@@ -910,6 +1398,21 @@ class ScheduleCog(commands.Cog):
     # ==========================================================================
     # SLASH COMMANDS (/schedule ...)
     # ==========================================================================
+    @schedule_group.command(name="add", description="Open the interactive mobile Match Builder (dropdowns for League, Date, Time & Team)")
+    @app_commands.describe(league="Optional starting league")
+    @app_commands.choices(
+        league=[app_commands.Choice(name=f"{c} — {t}", value=c) for c, t in BUILDER_LEAGUES]
+    )
+    async def schedule_add_interactive(
+        self,
+        interaction: discord.Interaction,
+        league: Optional[app_commands.Choice[str]] = None,
+    ):
+        start_lg = league.value if league else "PCA"
+        view = MatchBuilderView(self, interaction.guild, default_league=start_lg)
+        cfg = self._guild_cfg(interaction.guild)
+        await interaction.response.send_message(embed=view.build_embed(cfg), view=view, ephemeral=True)
+
     @schedule_group.command(name="preview", description="Privately preview the Master Weekly Calendar or an individual league fixture board")
     @app_commands.describe(board="Choose Master Calendar or a specific league fixture card")
     @app_commands.choices(

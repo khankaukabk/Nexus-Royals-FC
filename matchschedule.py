@@ -1014,56 +1014,45 @@ class ScheduleCog(commands.Cog):
         now_est = datetime.now(EST_TZ)
         if is_archive and cfg.get("archived_at"):
             arch_str = datetime.fromtimestamp(int(cfg["archived_at"]), tz=EST_TZ).strftime("%a, %b %d").replace(" 0", " ")
-            meta_line = f"-# Archived {arch_str}"
+            pill_text = f"Archived {arch_str}"
         else:
             updated_str = now_est.strftime("%a, %b %d").replace(" 0", " ")
-            status_note = cfg.get("status_note", "").strip()
-            meta_line = f"-# Updated {updated_str}" + (f" • {status_note}" if status_note else "")
+            status_note = (cfg.get("status_note") or "").strip()
+            pill_text = f"Updated {updated_str}" + (f" • {status_note}" if status_note else "")
 
         avail_cid = cfg.get("availability_channel_id", DEFAULT_AVAILABILITY_CHANNEL_ID)
-        offday = cfg.get("offday_note", "").strip()
+        offday = (cfg.get("offday_note") or "").strip()
+        week_lbl = (cfg.get("week_label") or "THIS WEEK").strip()
 
-        desc_lines = [meta_line]
+        lines: List[str] = [f"`{pill_text}`", ""]
         if not is_archive:
-            desc_lines.extend(["", f"Log availability in <#{avail_cid}> early."])
+            lines.append(f"Update your availability in <#{avail_cid}> as early as possible.")
             if offday:
-                desc_lines.append(f"-# {offday}")
-        desc_lines.extend(["", "\u200b"])
-
-        prefix = "📂 ARCHIVED SCHEDULE" if is_archive else "📅 WEEKLY SCHEDULE"
-        embed = discord.Embed(
-            title=f"{prefix} • {cfg.get('week_label', 'THIS WEEK').upper()}",
-            description="\n".join(desc_lines),
-            color=ROYAL_GOLD,
-        )
-        icon_url = guild.icon.url if (guild and guild.icon) else None
-        embed.set_author(name="NEXUS ROYALS FC • MATCHDAY OPS", icon_url=icon_url)
-
-        fields: List[tuple] = []
+                lines.append(f"*{offday}*")
+            lines.append("")
 
         completed = cfg.get("completed_leagues") or []
         if completed:
-            c_lines = [
-                f"{c.get('badge', '🏆')} **{c['name']}** — **{c['result']}**"
-                for c in completed
-            ]
-            fields.append(("▸ COMPLETED SEASONS", "\n".join(c_lines)))
+            lines.append("🏆 **COMPLETED SEASONS**")
+            for c in completed:
+                lines.append(f"{c.get('badge', '🏆')} **{c['name']} — {c['result']}**")
+            lines.append("")
 
         active = cfg.get("active_leagues") or []
         if active:
-            a_blocks = []
+            lines.append("📊 **LEAGUE STATUS & PRIZES**")
             for lg in active:
-                top_parts = [f"**{lg['name']}**"]
-                if lg.get("standing"):
-                    top_parts.append(f"Standing **{lg['standing']}**")
+                summary = (lg.get("summary") or "Scheduled").strip()
+                lines.append(f"• **{lg['name']}:** {summary}")
+                meta_parts = []
                 if lg.get("prize"):
-                    prize_clean = lg["prize"].replace(" Prize", "").strip()
-                    top_parts.append(f"💰 **{prize_clean}**")
-                block = " • ".join(top_parts)
-                if lg.get("summary"):
-                    block += f"\n-# {lg['summary']}"
-                a_blocks.append(block)
-            fields.append(("▸ ACTIVE THIS WEEK", "\n\n".join(a_blocks)))
+                    p_txt = lg["prize"].strip()
+                    meta_parts.append(f"💰 {p_txt}" if "prize" in p_txt.lower() else f"💰 {p_txt} Prize")
+                if lg.get("standing"):
+                    meta_parts.append(f"📊 {lg['standing'].strip()}")
+                if meta_parts:
+                    lines.append(" • ".join(meta_parts))
+            lines.append("")
 
         days_map: Dict[str, dict] = cfg.get("days") or {}
         for day_name in DAY_ORDER:
@@ -1084,18 +1073,20 @@ class ScheduleCog(commands.Cog):
                 distinct_leagues = [(d.get("league") or "Matchday").strip()]
 
             lg_header = " / ".join(x.upper() for x in distinct_leagues)
-            lg_meta = self._find_active_league(cfg, distinct_leagues[0]) if len(distinct_leagues) == 1 else None
-            sub_parts = []
-            if lg_meta:
-                if lg_meta.get("standing"):
-                    sub_parts.append(f"Standing {lg_meta['standing']}")
-                if lg_meta.get("prize"):
-                    p_txt = lg_meta["prize"]
-                    sub_parts.append(p_txt if "prize" in p_txt.lower() else f"{p_txt} Prize")
+            date_part = f" ({d['date_label'].upper()})" if d.get("date_label") else ""
+            lines.append(f"📅 **{day_name.upper()}{date_part} — {lg_header}**")
 
-            body_blocks: List[str] = []
-            if sub_parts:
-                body_blocks.append(f"-# {' • '.join(sub_parts)}")
+            lg_meta = self._find_active_league(cfg, distinct_leagues[0]) if len(distinct_leagues) == 1 else None
+            if lg_meta:
+                sub_parts = []
+                if lg_meta.get("prize"):
+                    p_txt = lg_meta["prize"].strip()
+                    sub_parts.append(f"💰 {p_txt}" if "prize" in p_txt.lower() else f"💰 {p_txt} Prize")
+                if lg_meta.get("standing"):
+                    sub_parts.append(f"📊 {lg_meta['standing'].strip()}")
+                if sub_parts:
+                    lines.append(" • ".join(sub_parts))
+            lines.append("")
 
             if matches:
                 multi_lg = len(distinct_leagues) > 1
@@ -1105,59 +1096,66 @@ class ScheduleCog(commands.Cog):
                     ha = (m.get("home_away") or "Home").strip().lower()
                     icon = "⏭️" if ha == "ff" else "⚽"
                     if ts:
-                        time_line = (
-                            f"{icon} **{t_label}** • <t:{ts}:t>"
+                        t_str = (
+                            f"**{t_label}** • <t:{ts}:t>"
                             if is_archive
-                            else f"{icon} **{t_label}** • <t:{ts}:t> (<t:{ts}:R>)"
+                            else f"**{t_label}** • <t:{ts}:t> (<t:{ts}:R>)"
                         )
                     else:
-                        time_line = f"{icon} **{t_label}**"
+                        t_str = f"**{t_label}**"
                     if multi_lg and m.get("league"):
-                        time_line += f"  `[{m['league']}]`"
+                        t_str += f" `[{m['league']}]`"
 
                     opp = m.get("opponent") or "TBD"
-                    if ha == "ff":
-                        fixture = f"> **{opp}**"
-                    elif ha == "away":
-                        fixture = f"> {opp} vs **Nexus Royals FC** *(A)*"
-                    elif ha == "home":
-                        fixture = f"> **Nexus Royals FC** vs {opp} *(H)*"
-                    else:
-                        fixture = f"> **Nexus Royals FC** vs {opp}"
                     note = (m.get("note") or "").strip()
-                    if note:
-                        fixture += f"\n-# {note}"
-                    body_blocks.append(f"{time_line}\n{fixture}")
+                    if ha == "ff":
+                        match_line = f"**{opp}** — *{note}*" if note else f"**{opp}**"
+                    elif ha == "away":
+                        match_line = f"{opp} vs **Nexus Royals FC** *(A)*"
+                        if note:
+                            match_line += f" — *{note}*"
+                    elif ha == "home":
+                        match_line = f"**Nexus Royals FC** vs {opp} *(H)*"
+                        if note:
+                            match_line += f" — *{note}*"
+                    else:
+                        match_line = f"**Nexus Royals FC** vs {opp}"
+                        if note:
+                            match_line += f" — *{note}*"
+
+                    lines.append(f"> {icon} {t_str}\n> {match_line}")
+                    lines.append("")
             elif tbd_text:
                 tbd_ts = d.get("tbd_timestamp")
                 tbd_tlabel = (d.get("tbd_time_label") or "Kickoff TBD").strip()
                 if tbd_ts:
-                    time_line = (
-                        f"⏳ **{tbd_tlabel}** • <t:{tbd_ts}:t>"
+                    t_str = (
+                        f"**{tbd_tlabel}** • <t:{tbd_ts}:t>"
                         if is_archive
-                        else f"⏳ **{tbd_tlabel}** • <t:{tbd_ts}:t> (<t:{tbd_ts}:R>)"
+                        else f"**{tbd_tlabel}** • <t:{tbd_ts}:t> (<t:{tbd_ts}:R>)"
                     )
                 else:
-                    time_line = f"⏳ **{tbd_tlabel}**"
-                body_blocks.append(
-                    f"{time_line}\n> **{tbd_text}**\n-# Updates in-place once fixtures drop."
-                )
+                    t_str = f"**{tbd_tlabel}**"
+                lines.append(f"> ⏳ {t_str}\n> **{tbd_text}**")
+                lines.append("")
 
-            day_short = DAY_ABBR.get(day_name, day_name[:3].upper())
-            date_suffix = f", {d['date_label'].upper()}" if d.get("date_label") else ""
-            field_title = f"🗓️ {day_short}{date_suffix} • {lg_header}"
-            fields.append((field_title, "\n\n".join(body_blocks)))
+        desc = "\n".join(lines).strip()
+        if len(desc) > 4000:
+            desc = desc[:3980].rstrip() + "\n…*(truncated)*"
 
-        for idx, (fname, fval) in enumerate(fields):
-            if idx < len(fields) - 1:
-                val = fval[:1014] + "\n\u200b\n"
-            else:
-                val = fval[:1024]
-            embed.add_field(name=fname, value=val, inline=False)
-
-        has_hist = bool(cfg.get("history"))
-        footer_extra = " • Visible only to you" if is_archive else (" • Use dropdown below for past weeks" if has_hist else "")
-        embed.set_footer(text=f"👑 Advantage Royals! • {cfg.get('week_label', 'This Week')}{footer_extra}", icon_url=icon_url)
+        prefix = "📂 ARCHIVED SCHEDULE" if is_archive else "📅 WEEKLY SCHEDULE"
+        embed = discord.Embed(
+            title=f"{prefix} • {week_lbl.upper()}",
+            description=desc,
+            color=ROYAL_GOLD,
+        )
+        icon_url = guild.icon.url if (guild and guild.icon) else None
+        footer_txt = (
+            f"👑 Advantage Royals! • Week of {week_lbl} • Visible only to you"
+            if is_archive
+            else f"👑 Advantage Royals! • Week of {week_lbl}"
+        )
+        embed.set_footer(text=footer_txt, icon_url=icon_url)
         return embed
 
     def build_league_fixture_embed(
@@ -1175,57 +1173,38 @@ class ScheduleCog(commands.Cog):
 
         prize_raw = (active_meta.get("prize") or "").strip()
         standing_raw = (active_meta.get("standing") or "").strip()
-        week_lbl = (cfg.get("week_label") or "THIS WEEK").strip().upper()
+        week_lbl = (cfg.get("week_label") or "THIS WEEK").strip()
 
+        updated_str = datetime.now(EST_TZ).strftime("%a, %b %d").replace(" 0", " ")
+        pill = f"Archived • Week of {week_lbl}" if is_archive else f"Updated {updated_str} • Week of {week_lbl}"
+
+        lines: List[str] = [f"`{pill}`", ""]
+
+        meta_parts = []
         if prize_raw:
-            p_up = prize_raw.upper()
-            p_tag = p_up if "PRIZE" in p_up else f"{p_up} PRIZE"
-            headline = f"📂 {board['title']} — ARCHIVE" if is_archive else f"🏆 {board['title']} — {p_tag}"
-        else:
-            headline = f"📂 {board['title']} — ARCHIVE" if is_archive else f"🏆 {board['title']} — FIXTURES"
-
-        real_match_cnt = sum(
-            1
-            for _, _, ms in lg_days
-            for m in ms
-            if (m.get("home_away") or "").strip().lower() != "ff"
-        )
-
-        sub_bits = [f"WEEK OF {week_lbl}"]
+            meta_parts.append(f"💰 {prize_raw}" if "prize" in prize_raw.lower() else f"💰 {prize_raw} Prize")
         if standing_raw:
-            sub_bits.append(f"Standing {standing_raw}")
+            meta_parts.append(f"📊 {standing_raw}")
         elif comp_meta and not lg_days:
-            sub_bits.append(f"{comp_meta.get('badge', '🏆')} {comp_meta.get('result', 'COMPLETED')}")
-        if real_match_cnt:
-            sub_bits.append(f"{real_match_cnt} Match" if real_match_cnt == 1 else f"{real_match_cnt} Matches")
-        if not is_archive:
-            updated_str = datetime.now(EST_TZ).strftime("%b %d").replace(" 0", " ")
-            sub_bits.append(f"Updated {updated_str}")
-
-        lines: List[str] = [
-            f"## {headline}",
-            f"-# {'  •  '.join(sub_bits)}",
-        ]
+            meta_parts.append(f"{comp_meta.get('badge', '🏆')} {comp_meta.get('result', 'COMPLETED')}")
+        if meta_parts:
+            lines.append(" • ".join(meta_parts))
 
         if not is_archive and guild:
             avail_cid = cfg.get("availability_channel_id", DEFAULT_AVAILABILITY_CHANNEL_ID)
             chs = self._resolve_league_channels(guild, cfg, code_up)
-            nav_bits = [f"📋 **RSVP:** <#{avail_cid}>"]
+            nav_bits = [f"RSVP: <#{avail_cid}>"]
             if chs.get("rules"):
-                nav_bits.append(f"📜 **Rules:** {chs['rules'].mention}")
+                nav_bits.append(f"Rules: {chs['rules'].mention}")
             if chs.get("lineup"):
-                nav_bits.append(f"🏟️ **Scoreboard:** {chs['lineup'].mention}")
-            lines.extend(["", "  •  ".join(nav_bits)])
-
-        lines.extend(["", "───────", ""])
+                nav_bits.append(f"Scoreboard: {chs['lineup'].mention}")
+            lines.append(" • ".join(nav_bits))
+        lines.append("")
 
         if lg_days:
-            for idx, (day_name, d, ms) in enumerate(lg_days):
-                if idx > 0:
-                    lines.extend(["", "───────", ""])
-                date_part = f", {d['date_label'].upper()}" if d.get("date_label") else ""
-                lines.append(f"### 🗓️ {day_name.upper()}{date_part}")
-
+            for day_name, d, ms in lg_days:
+                date_part = f" ({d['date_label'].upper()})" if d.get("date_label") else ""
+                lines.append(f"📅 **{day_name.upper()}{date_part} — {code_up}**")
                 if ms:
                     lines.append(_compute_day_warmup_line(day_name, ms, is_archive=is_archive))
                     lines.append("")
@@ -1244,19 +1223,24 @@ class ScheduleCog(commands.Cog):
                             t_str = f"**{t_label}**"
 
                         opp = m.get("opponent") or "TBD"
-                        if ha == "ff":
-                            fix_line = f"> **{opp}**"
-                        elif ha == "away":
-                            fix_line = f"> {opp} vs **Nexus Royals FC** *(A)*"
-                        elif ha == "home":
-                            fix_line = f"> **Nexus Royals FC** vs {opp} *(H)*"
-                        else:
-                            fix_line = f"> **Nexus Royals FC** vs {opp}"
                         note = (m.get("note") or "").strip()
-                        if note:
-                            fix_line += f"\n-# {note}"
-                        lines.append(f"{icon} {t_str}\n{fix_line}")
-                        lines.append("\u200b")
+                        if ha == "ff":
+                            match_line = f"**{opp}** — *{note}*" if note else f"**{opp}**"
+                        elif ha == "away":
+                            match_line = f"{opp} vs **Nexus Royals FC** *(A)*"
+                            if note:
+                                match_line += f" — *{note}*"
+                        elif ha == "home":
+                            match_line = f"**Nexus Royals FC** vs {opp} *(H)*"
+                            if note:
+                                match_line += f" — *{note}*"
+                        else:
+                            match_line = f"**Nexus Royals FC** vs {opp}"
+                            if note:
+                                match_line += f" — *{note}*"
+
+                        lines.append(f"> {icon} {t_str}\n> {match_line}")
+                        lines.append("")
                 else:
                     tbd_text = (d.get("tbd_text") or "Fixtures TBD").strip()
                     tbd_ts = d.get("tbd_timestamp")
@@ -1269,37 +1253,33 @@ class ScheduleCog(commands.Cog):
                         )
                     else:
                         t_str = f"**{tbd_tlabel}**"
-                    lines.append(f"⏳ {t_str}\n> **{tbd_text}**")
-                    if not is_archive:
-                        lines.append("-# Updates automatically in-place once opponents drop.")
+                    lines.append(f"> ⏳ {t_str}\n> **{tbd_text}**")
                     lines.append("")
         else:
-            lines.append("")
             if comp_meta:
                 lines.append(
-                    f"{comp_meta.get('badge', '🏆')} **Season Result:** **{comp_meta.get('result', 'COMPLETED')}** ({comp_meta.get('name', board['title'])})"
+                    f"{comp_meta.get('badge', '🏆')} **{comp_meta.get('name', board['title'])} — {comp_meta.get('result', 'COMPLETED')}**"
                 )
-            lines.append(f"⏳ **No {code_up} fixtures scheduled yet for {week_lbl}.**")
+            lines.append(f"> ⏳ **No {code_up} fixtures scheduled yet for {week_lbl}.**")
             main_cid = cfg.get("channel_id", DEFAULT_SCHEDULE_CHANNEL_ID)
-            lines.append(f"-# Auto-synced with <#{main_cid}> — updates in-place as soon as {code_up} matches are scheduled.")
+            lines.append(f"*Auto-synced with <#{main_cid}> — updates in-place once matches drop.*")
 
         desc = "\n".join(lines).strip()
         if len(desc) > 4000:
             desc = desc[:3980].rstrip() + "\n…*(truncated)*"
 
-        embed = discord.Embed(description=desc, color=ROYAL_GOLD)
-        icon_url = guild.icon.url if (guild and guild.icon) else None
-        embed.set_author(
-            name=f"NEXUS ROYALS FC  •  {code_up} OFFICIAL FIXTURES",
-            icon_url=icon_url,
+        title_prefix = "📂" if is_archive else "📅"
+        embed = discord.Embed(
+            title=f"{title_prefix} {board['title']} • {week_lbl.upper()}",
+            description=desc,
+            color=ROYAL_GOLD,
         )
-        has_lg_hist = build_league_history_view(cfg, code_up) is not None
-        if is_archive:
-            footer_txt = f"👑 Advantage Royals!  •  {code_up} ({week_lbl})  •  Visible only to you"
-        elif has_lg_hist:
-            footer_txt = f"👑 Advantage Royals!  •  Auto-synced  •  Tap dropdown for past {code_up} weeks"
-        else:
-            footer_txt = "👑 Advantage Royals!  •  Auto-synced from #match-schedule"
+        icon_url = guild.icon.url if (guild and guild.icon) else None
+        footer_txt = (
+            f"👑 Advantage Royals! • {code_up} ({week_lbl}) • Visible only to you"
+            if is_archive
+            else f"👑 Advantage Royals! • {code_up} • Week of {week_lbl}"
+        )
         embed.set_footer(text=footer_txt, icon_url=icon_url)
         return embed
 

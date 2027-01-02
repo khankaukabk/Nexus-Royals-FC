@@ -23,8 +23,8 @@ CLUB_HOUR_END = 23    # 11:00 PM EST
 # Optional: hardcode suspected rival/league club IDs (as strings) to cross-check on alerts
 WATCHED_CLUB_IDS: List[str] = []
 
-# Fallback channel keywords if /watch channel hasn't been set yet
-ALERT_CHANNEL_KEYWORDS = ("management", "admin", "staff", "mod", "bot-log", "logs")
+# Auto-resolves to your Management channel unless overridden with /watch channel
+ALERT_CHANNEL_KEYWORDS = ("management-team", "management", "admin", "staff", "mod", "bot-log", "logs")
 
 CONFIG_FILE = Path(".watch_config.json")
 EA_BASE = "https://proclubs.ea.com/api/fc"
@@ -41,6 +41,27 @@ def _is_admin(user: discord.abc.User) -> bool:
         return False
     perms = user.guild_permissions
     return perms.administrator or perms.manage_guild
+
+
+def _norm_tracked(val: Any) -> Dict[str, Optional[str]]:
+    if isinstance(val, dict):
+        return {
+            "ea_name": str(val.get("ea_name") or val.get("name") or ""),
+            "display_name": val.get("display_name"),
+            "discord_id": str(val["discord_id"]) if val.get("discord_id") else None,
+        }
+    return {"ea_name": str(val), "display_name": None, "discord_id": None}
+
+
+def _format_player_label(meta: Dict[str, Optional[str]], ea_fallback: str) -> str:
+    ea = meta.get("ea_name") or ea_fallback
+    disp = meta.get("display_name")
+    did = meta.get("discord_id")
+    if disp and did:
+        return f"**{disp}** (<@{did}>) · EA: `{ea}`"
+    if disp:
+        return f"**{disp}** · EA: `{ea}`"
+    return f"**{ea}**"
 
 
 def _ea_get_sync(path: str, params: Dict[str, Any]) -> Any:
@@ -123,7 +144,6 @@ async def fetch_club_all_matches(club_id: str) -> List[Dict[str, Any]]:
 
 def _in_club_hours_dt(dt: datetime) -> bool:
     est = dt.astimezone(EST)
-    # 8:00 PM through 11:05 PM EST to catch matches finishing right at 11 PM
     if est.hour == CLUB_HOUR_END and est.minute <= 5:
         return True
     return CLUB_HOUR_START <= est.hour < CLUB_HOUR_END
@@ -152,8 +172,8 @@ class IntegrityCog(commands.Cog):
 
     def _load_config(self) -> Dict[str, Any]:
         default = {
-            "tracked": {},        # lower_name -> display_name
-            "baselines": {},      # lower_name -> {name, club_games, career_games, updated_ts}
+            "tracked": {},        # lower_ea_name -> {ea_name, display_name, discord_id}
+            "baselines": {},      # lower_ea_name -> {name, club_games, career_games, updated_ts}
             "alert_channel_id": None,
             "mode": "club_hours",  # "club_hours" or "always"
         }
@@ -218,10 +238,10 @@ class IntegrityCog(commands.Cog):
             roster = await fetch_roster_totals(NRFC_CLUB_ID)
             self.roster_cache = sorted(v["name"] for v in roster.values())
         except Exception as exc:
-            print(f"[Integrity] Live poll failed: {exc}")
+            print(f"[WatchPlayer] Live poll failed: {exc}")
             return
 
-        tracked: Dict[str, str] = self.config.get("tracked", {})
+        tracked: Dict[str, Any] = self.config.get("tracked", {})
         if not tracked:
             return
 
@@ -234,7 +254,8 @@ class IntegrityCog(commands.Cog):
         alerts: List[Dict[str, Any]] = []
         changed = False
 
-        for key, display_name in list(tracked.items()):
+        for key, raw_meta in list(tracked.items()):
+            meta = _norm_tracked(raw_meta)
             cur = roster.get(key)
             if not cur:
                 continue
@@ -250,7 +271,6 @@ class IntegrityCog(commands.Cog):
                 changed = True
                 continue
 
-            # If monitoring club hours only and we're outside 8-11 PM EST, keep baseline fresh silently
             if mode == "club_hours" and not in_hours:
                 if (
                     prev.get("club_games") != cur["club_games"]
@@ -273,7 +293,7 @@ class IntegrityCog(commands.Cog):
                 rival_hit = await self._check_rival_match_hit(key, int(prev.get("updated_ts", now_ts - 900)))
                 alerts.append(
                     {
-                        "name": cur["name"],
+                        "label": _format_player_label(meta, cur["name"]),
                         "outside": outside,
                         "d_club": max(d_club, 0),
                         "prev_career": prev.get("career_games", 0),
@@ -310,7 +330,7 @@ class IntegrityCog(commands.Cog):
             ]
             for a in alerts:
                 lines.append(
-                    f"• **{a['name']}** — **`+{a['outside']}` outside game(s)**\n"
+                    f"• {a['label']} — **`+{a['outside']}` outside game(s)**\n"
                     f"  -# NRFC: `+{a['d_club']}` · Career: `{a['prev_career']} → {a['cur_career']}` (since `{_fmt_est(a['since_ts'])}`)"
                 )
                 if a["rival_hit"]:
@@ -334,7 +354,7 @@ class IntegrityCog(commands.Cog):
                 try:
                     await ch.send(embed=embed)
                 except Exception as exc:
-                    print(f"[Integrity] Failed sending alert to {ch.name}: {exc}")
+                    print(f"[WatchPlayer] Failed sending alert to {ch.name}: {exc}")
 
     @live_monitor.before_loop
     async def before_live_monitor(self) -> None:
@@ -351,14 +371,28 @@ class IntegrityCog(commands.Cog):
         self, interaction: discord.Interaction, current: str
     ) -> List[app_commands.Choice[str]]:
         q = current.lower().strip()
-        tracked_names = sorted(self.config.get("tracked", {}).values(), key=str.lower)
-        matches = [n for n in tracked_names if q in n.lower()][:25]
-        return [app_commands.Choice(name=n, value=n) for n in matches]
+        choices: List[app_commands.Choice[str]] = []
+        for raw_meta in self.config.get("tracked", {}).values():
+            meta = _norm_tracked(raw_meta)
+            ea = meta["ea_name"] or ""
+            disp = meta.get("display_name")
+            label = f"{disp} ({ea})" if disp else ea
+            if q in label.lower():
+                choices.append(app_commands.Choice(name=label[:100], value=ea))
+        return choices[:25]
 
     @watch_group.command(name="add", description="Add a starter/player to automatic outside-game tracking")
-    @app_commands.describe(gamertag="Player's EA / console gamertag from Nexus Royals FC")
+    @app_commands.describe(
+        gamertag="Player's EA / console gamertag from Nexus Royals FC",
+        member="Optional Discord member to link for alerts",
+    )
     @app_commands.autocomplete(gamertag=_roster_autocomplete)
-    async def watch_add(self, interaction: discord.Interaction, gamertag: str):
+    async def watch_add(
+        self,
+        interaction: discord.Interaction,
+        gamertag: str,
+        member: Optional[discord.Member] = None,
+    ):
         if not _is_admin(interaction.user):
             await interaction.response.send_message("Management only.", ephemeral=True)
             return
@@ -387,7 +421,12 @@ class IntegrityCog(commands.Cog):
             return
 
         now_ts = int(datetime.now(timezone.utc).timestamp())
-        self.config.setdefault("tracked", {})[key] = hit["name"]
+        entry = {
+            "ea_name": hit["name"],
+            "display_name": member.display_name if member else None,
+            "discord_id": str(member.id) if member else None,
+        }
+        self.config.setdefault("tracked", {})[key] = entry
         self.config.setdefault("baselines", {})[key] = {
             "name": hit["name"],
             "club_games": hit["club_games"],
@@ -399,7 +438,7 @@ class IntegrityCog(commands.Cog):
         alert_ch = self._resolve_alert_channel(interaction.guild) if interaction.guild else None
         ch_note = alert_ch.mention if alert_ch else "**not set yet** (run `/watch channel`)"
         await interaction.followup.send(
-            f"Now tracking **{hit['name']}** (`NRFC: {hit['club_games']}` · `Career: {hit['career_games']}`).\n"
+            f"Now tracking {_format_player_label(entry, hit['name'])} (`NRFC: {hit['club_games']}` · `Career: {hit['career_games']}`).\n"
             f"Instant alerts will be sent to {ch_note} the moment outside games are detected.",
             ephemeral=True,
         )
@@ -411,21 +450,26 @@ class IntegrityCog(commands.Cog):
         if not _is_admin(interaction.user):
             await interaction.response.send_message("Management only.", ephemeral=True)
             return
-        key = gamertag.strip().lower()
+        q = gamertag.strip().lower()
         tracked = self.config.get("tracked", {})
-        if key not in tracked:
-            for k in list(tracked.keys()):
-                if key in k:
-                    key = k
+        found_key = q if q in tracked else None
+        if not found_key:
+            for k, raw_meta in tracked.items():
+                meta = _norm_tracked(raw_meta)
+                if q in k or (meta.get("display_name") and q in meta["display_name"].lower()):
+                    found_key = k
                     break
-        if key not in tracked:
+        if not found_key:
             await interaction.response.send_message(f"**{gamertag}** is not currently on the tracking list.", ephemeral=True)
             return
 
-        removed_name = tracked.pop(key)
-        self.config.get("baselines", {}).pop(key, None)
+        removed_meta = _norm_tracked(tracked.pop(found_key))
+        self.config.get("baselines", {}).pop(found_key, None)
         self._save_config()
-        await interaction.response.send_message(f"Removed **{removed_name}** from automatic tracking.", ephemeral=True)
+        await interaction.response.send_message(
+            f"Removed {_format_player_label(removed_meta, found_key)} from automatic tracking.",
+            ephemeral=True,
+        )
 
     @watch_group.command(name="list", description="View all tracked players, alert channel, and monitoring mode")
     async def watch_list(self, interaction: discord.Interaction):
@@ -445,21 +489,24 @@ class IntegrityCog(commands.Cog):
             pass
 
         lines = [
-            "# Tracked Starters Watchlist",
+            f"# Tracked Starters Watchlist ({len(tracked)})",
             f"-# Alert Channel: {alert_ch.mention if alert_ch else '**Not Set (use `/watch channel`)**'}  ·  Mode: {mode_label}",
             "",
         ]
         if not tracked:
             lines.append("• No players tracked yet. Use `/watch add` to add your starters.")
         else:
-            for key, name in sorted(tracked.items(), key=lambda kv: kv[1].lower()):
+            items = [(k, _norm_tracked(v)) for k, v in tracked.items()]
+            items.sort(key=lambda kv: (kv[1].get("display_name") or kv[1]["ea_name"] or kv[0]).lower())
+            for key, meta in items:
                 live = roster.get(key)
+                label = _format_player_label(meta, live["name"] if live else key)
                 if live:
-                    lines.append(f"• **{live['name']}** — NRFC: `{live['club_games']}` · Career: `{live['career_games']}`")
+                    lines.append(f"• {label} — NRFC: `{live['club_games']}` · Career: `{live['career_games']}`")
                 else:
-                    lines.append(f"• **{name}** — *(not currently on EA roster)*")
+                    lines.append(f"• {label} — *(not currently on EA roster)*")
 
-        embed = discord.Embed(description="\n".join(lines), color=ROYAL_GOLD)
+        embed = discord.Embed(description="\n".join(lines)[:4000], color=ROYAL_GOLD)
         icon_url = interaction.guild.icon.url if (interaction.guild and interaction.guild.icon) else None
         embed.set_author(name="NEXUS ROYALS FC  —  ROSTER INTEGRITY", icon_url=icon_url)
         embed.set_footer(text="Checks EA every 5 minutes automatically", icon_url=icon_url)
@@ -518,7 +565,8 @@ class IntegrityCog(commands.Cog):
         flagged: List[str] = []
         clean: List[str] = []
 
-        for key, name in sorted(tracked.items(), key=lambda kv: kv[1].lower()):
+        for key, raw_meta in sorted(tracked.items(), key=lambda kv: kv[0]):
+            meta = _norm_tracked(raw_meta)
             cur = roster.get(key)
             prev = baselines.get(key)
             if not cur or not prev:
@@ -528,11 +576,11 @@ class IntegrityCog(commands.Cog):
             outside = d_career - max(d_club, 0)
             if outside > 0:
                 flagged.append(
-                    f"• **{cur['name']}** — **`+{outside}` outside game(s)** "
+                    f"• {_format_player_label(meta, cur['name'])} — **`+{outside}` outside game(s)** "
                     f"*(NRFC: `+{max(d_club, 0)}` · Career: `{prev['career_games']} → {cur['career_games']}`)*"
                 )
             else:
-                clean.append(f"`{cur['name']}`")
+                clean.append(f"`{meta.get('display_name') or cur['name']}`")
 
         lines = [
             "# Live Tracked Players Check",
@@ -548,7 +596,7 @@ class IntegrityCog(commands.Cog):
         if clean:
             lines.extend(["", "### Clean", ", ".join(clean)])
 
-        embed = discord.Embed(description="\n".join(lines), color=ALERT_RED if flagged else ROYAL_GOLD)
+        embed = discord.Embed(description="\n".join(lines)[:4000], color=ALERT_RED if flagged else ROYAL_GOLD)
         icon_url = interaction.guild.icon.url if (interaction.guild and interaction.guild.icon) else None
         embed.set_author(name="NEXUS ROYALS FC  —  MANUAL CHECK", icon_url=icon_url)
         embed.set_footer(text="Visible only to you  •  Club ID 59014", icon_url=icon_url)

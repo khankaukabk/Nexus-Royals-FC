@@ -9,8 +9,9 @@ from discord.ext import commands
 LEAGUE_RULES_FILE = Path("league_rules.json")
 ROYAL_GOLD = 0xC9A227
 
-PCA_CONTENT_VERSION = "s12_v3_premium"
-NACL_CONTENT_VERSION = "pro_v1_premium"
+PCA_CONTENT_VERSION = "s12_v4_links"
+NACL_CONTENT_VERSION = "pro_v2_links"
+NACL_CAS_CONTENT_VERSION = "cas_v1_links"
 
 
 def _is_admin(user: discord.abc.User) -> bool:
@@ -26,6 +27,7 @@ def _default_pca_league() -> Dict[str, Any]:
         "name": "Pro Clubs Association (PCA)",
         "aliases": ["pca", "pro clubs association"],
         "season": "Season 12  •  Official Matchday Guide",
+        "official_url": "https://docs.google.com/document/d/1UpyxcWjGCfy2_qosv0UmP1VrB-VxYQDH_OivzTzGi94/view?pli=1&tab=t.0",
         "content_version": PCA_CONTENT_VERSION,
         "channels": {
             "rules_channel_id": None,
@@ -244,8 +246,9 @@ def _default_nacl_league() -> Dict[str, Any]:
     return {
         "code": "NACL",
         "name": "NACL Pro League System",
-        "aliases": ["nacl", "nacl pro", "pro league", "pro west", "pro open"],
+        "aliases": ["nacl", "nacl pro", "nacl-pro", "pro league", "pro west", "pro open"],
         "season": "Pro League • Pro West • Pro Open  —  Quick Guide",
+        "official_url": "https://naclubsleagues.com/pages/1#rule-1-authority-scope-definitions",
         "content_version": NACL_CONTENT_VERSION,
         "channels": {
             "rules_channel_id": None,
@@ -491,6 +494,253 @@ def _default_nacl_league() -> Dict[str, Any]:
     }
 
 
+def _default_nacl_cas_league() -> Dict[str, Any]:
+    return {
+        "code": "NACL-CAS",
+        "name": "NACL Casual League",
+        "aliases": [
+            "nacl-cas",
+            "nacl cas",
+            "nacl casual",
+            "casual league",
+            "league 1",
+            "league 2",
+            "entry league",
+            "champions cup",
+            "ggg cup",
+            "super cup",
+        ],
+        "season": "L1 • L2 • Entry • Champions / GGG / Super Cup",
+        "official_url": "https://naclubsleagues.com/competitions/1/seasons/141/rules",
+        "content_version": NACL_CAS_CONTENT_VERSION,
+        "channels": {
+            "rules_channel_id": None,
+            "scoreboard_channel_id": None,
+            "fixture_channel_id": None,
+        },
+        "posted_message": {
+            "channel_id": None,
+            "message_id": None,
+        },
+        "quick_sections": [
+            {
+                "title": "⏳ GRACE PERIOD & SCHEDULING (ALL TIMES ET)",
+                "body": (
+                    "• **Grace Period (Game 1):** **`5 mins`** (Non-Premium)  ·  **`10 mins`** (Team Premium).\n"
+                    "• **Game 2 / Game 3:** Must start within **`10 mins`** of prior game ending *(or **`5 mins`** after G1 grace if G1 was forfeited)*.\n"
+                    "• **Weekly Deadlines:** Make contact by **Tue `11:59 PM ET`** · Lock kickoff by **Wed `11:59 PM ET`**.\n"
+                    "• **Availability:** Offer **3 of 4 days (Mon–Thu)** + **1 of Fri/Sat** (`60+ mins` between `6 PM–12:30 AM ET`)."
+                ),
+            },
+            {
+                "title": "⚖️ MINIMUM PLAYERS, LINEUPS & SUBS",
+                "body": (
+                    "• **Minimum Players:** League 1 & 2 = **`6`**  ·  Entry League & All Cups = **`5`**.\n"
+                    "• **Lineups:** Submit every starter before kickoff (locks at kickoff). 1st error = warning; after that = **1-pt deduction** per missed starter + lost stats.\n"
+                    "• **Subs:** Must be eligible and join **BEFORE halftime**. Joining after HT = **`2-0` Forfeit**."
+                ),
+            },
+            {
+                "title": "🎥 MANDATORY STREAM (7-DAY VOD)",
+                "body": (
+                    "• **Full-Match Stream (`0:00` to FT):** At least 1 player MUST stream every game and keep the VOD up for **`7 days`**.\n"
+                    "• **No Stream = NO Ticket Rights:** Starting without a live stream loses all Ticket rights for that game."
+                ),
+            },
+            {
+                "title": "🔌 BACKOUTS, RESTARTS & MASS DC",
+                "body": (
+                    "• **1 Backout Per Game:** Allowed at/before **`10:00`** (full restart from `0:00`, valid prior goals count). Start restarting within **`90 secs`**.\n"
+                    "• **10-Min Restart Cap:** Must be ready within **`10 mins`** with original players only (no new subs).\n"
+                    "• **Disconnects:** 1–2 DCs = play on. **Mass DC (`3+` in 5 mins)** = exit fast, keep score, replay remaining time **+ 3 mins**."
+                ),
+            },
+            {
+                "title": "🚫 GAMEPLAY, AMPs & HOSTING",
+                "body": (
+                    "• **AMPs:** **Allowed** · **No height restrictions** in Casual.\n"
+                    "• **Violations (Play On & Ticket):** Chip glitches or blocking GK on corners (**`3+ secs`**) = **goal removed** · FK wall encroachment = **`+1 goal`** · Time-wasting = **Forfeit**.\n"
+                    "• **Hosting:** Home hosts G1, Away hosts G2, Higher seed hosts G3. Host must be in **USA, Canada, Mexico, or Caribbean** (no VPN)."
+                ),
+            },
+            {
+                "title": "📋 CLUB LINKING, SCORES & TICKETS",
+                "body": (
+                    "• **Club Linking & Scores:** Link EA Club & submit scores by **`11:59 PM ET`** same day (`6:00 AM ET` if `11 PM+` kickoff).\n"
+                    "• **10:00 Rule:** Raise pre-match/host issues before kickoff (wait up to `10m` for Admin) or stop by **`10:00`**.\n"
+                    "• **Tickets & Appeals:** **`24h`** (Non-Premium) / **`48h`** (Team Premium). Skipping a locked game for another league = **Forfeit + 2-pt deduction**."
+                ),
+            },
+        ],
+        "matchday_checklist": {
+            "kickoff": "Grace Period: 5 mins (Non-Premium) / 10 mins (Team Premium) for G1; 10 mins between games (5m after G1 forfeit). Skipping for another league = Forfeit + 2-pt League deduction.",
+            "builds": "No height restrictions in NACL Casual. AMPs are ALLOWED.",
+            "minimums": "League 1 & 2: 6 eligible players · Entry League & Cups (Champions/GGG/Super): 5 eligible players. Submit starting lineup before kickoff; subs MUST join BEFORE halftime (after HT = 2-0 forfeit).",
+            "subs_exploits": "Play on & Ticket gameplay issues: Chip glitches or 3+ sec corner GK blocking (goal removed) · FK wall encroachment (+1 goal) · Time-wasting (forfeit).",
+            "lobby": "Home hosts G1, Away hosts G2 (NA Hosting Zone: USA/CAN/MEX/Caribbean, no VPN). 1 Ordinary Backout before 10:00 (90s restart start / 10m ready cap; original players only). Mass DC (3+ in 5m) replays remaining time + 3 mins.",
+            "streaming": "Mandatory Full-Match Stream from 0:00 to FT — keep VOD 7 days (no stream = zero Ticket rights). Link EA Club & submit scores by 11:59 PM ET (6 AM ET if 11 PM+ start).",
+        },
+        "detail_sections": [
+            {
+                "key": "cas_scheduling",
+                "label": "01 · Scheduling, Availability & Extensions",
+                "description": "Tue/Wed deadlines, 3+1 day rules & shortened round windows",
+                "title": "Scheduling, Availability & Extensions (Rule 1)",
+                "content": (
+                    "### Standard Match Week (Sun 12 AM – Sat 11:59 PM ET)\n"
+                    "• **Tuesday `11:59 PM ET`:** Make contact in the official NACL scheduling channel.\n"
+                    "• **Wednesday `11:59 PM ET`:** Record an agreed Scheduled Kickoff.\n"
+                    "• **Weekly Availability:** Must offer **3 of 4 days (Mon–Thu)** AND **1 of Fri/Sat** (Sunday is bonus). Each day needs **60+ straight mins** between `6:00 PM` and `12:30 AM ET` with exact start/end times.\n"
+                    "• **12-Hour Pick Rule:** If the opponent picks a time inside your posted Availability with `12+ hours` notice, you must take it (unless another NACL Matchup is booked).\n\n"
+                    "### Shortened Postseason Windows (3–4 Days)\n"
+                    "• **Day 1 (`11:59 PM ET`):** Contact · **Day 2:** Lock kickoff · **Final Day:** Finish Matchup (give all genuine Availability).\n\n"
+                    "### Changes & Extensions\n"
+                    "• Moving a kickoff requires **both teams to agree** in the scheduling channel (never extends the window).\n"
+                    "• **Extensions** require Staff approval before the window closes (never back-to-back windows except for EA outages)."
+                ),
+            },
+            {
+                "key": "cas_grace_mins",
+                "label": "02 · Grace Period, Minimums & No-Shows",
+                "description": "5m/10m grace, 6/5 player minimums & skipping for other leagues",
+                "title": "Grace Period, Minimums & Non-Turnups (Rule 2)",
+                "content": (
+                    "### Minimum Players (To Start Only)\n"
+                    "• **League 1 & League 2:** **`6`** eligible players.\n"
+                    "• **Entry League, Champions Cup, GGG Cup & Super Cup:** **`5`** eligible players.\n"
+                    "• Don't borrow bodies just to kick off and quit — that counts as a forfeit.\n\n"
+                    "### Grace Period & Turnaround\n"
+                    "• **Game 1 Grace:** **`5 mins`** (Non-Premium) · **`10 mins`** (Team Premium = 3+ rostered players with active Premium).\n"
+                    "• **Claim It or Play It:** Once you kick off, any Non-Turnup claim is **gone forever**.\n"
+                    "• **After G1 Forfeit:** Late team gets **`5 extra mins`** from when G1 grace expired to make Game 2.\n"
+                    "• **Normal G2 / G3 Turnaround:** Must start within **`10 mins`** of the previous game ending.\n\n"
+                    "### Skipping for Another League (Rule 2J)\n"
+                    "• Skipping a locked NACL kickoff to play another league/tourney = **Forfeit + 2-point League deduction** (other leagues are never an excuse for scheduling/extensions)."
+                ),
+            },
+            {
+                "key": "cas_lineups_subs",
+                "label": "03 · Lineups, Subs, Gamertags & Eligibility",
+                "description": "Starting lineups, halftime sub cutoff & ineligible player bans",
+                "title": "Eligibility, Lineups & Substitutions (Rule 3)",
+                "content": (
+                    "### Eligibility & Gamertags\n"
+                    "• One Casual League team at a time across L1/L2/Entry; **cannot play for 2 teams in the same Match Week**.\n"
+                    "• Gamertag must match your NACL Account (minor caps/spacing/up to 2 chars okay). Confirmed mismatch = **1-pt deduction** (League), **rest-of-season ban** (Cup/Playoff), or **rest of season + next season** (Super Cup/Final).\n\n"
+                    "### Starting Lineups & Penalties\n"
+                    "• Submit all starters before kickoff (locks at kickoff).\n"
+                    "• **1st Error:** Official warning (only 1 per season) + missed starters lose stats.\n"
+                    "• **2nd+ Error:** **1-pt deduction** per missed starter (League only) + lost stats. 3rd error = Manager review; 4th = Founder.\n\n"
+                    "### Subs & Ineligible Players\n"
+                    "• **Subs (3G):** Don't need to be on starting lineup, must be eligible, and **MUST join BEFORE halftime**. Joining after HT = **`2-0` Forfeit**.\n"
+                    "• **Ineligible Player (3H):** Forfeit every game played. In Cups: forfeits **all Group Stage games** (if before knockouts) or **eliminates your team** (if in knockouts/Playoffs)."
+                ),
+            },
+            {
+                "key": "cas_streaming",
+                "label": "04 · Mandatory Stream & 7-Day VOD Rule",
+                "description": "Why 0:00 streaming is required & losing Ticket rights",
+                "title": "Streaming & Evidence (Rule 4)",
+                "content": (
+                    "### Mandatory Full-Match Stream\n"
+                    "• At least **1 playing member** from your team MUST stream every official game (and restarts) from **`0:00` to full time**.\n"
+                    "• Must clearly show gameplay, teams, score, and clock. Opponent's stream never counts for you.\n"
+                    "• **Keep VOD for `7 days`** (public or unlisted, or longer if a Ticket/Appeal is still open — download/highlight if your platform auto-deletes).\n\n"
+                    "### Losing Ticket Rights\n"
+                    "• **No stream from `0:00` = ZERO Ticket rights** for that game (starting late doesn't fix it).\n"
+                    "• Genuine mid-game stream crash: restart ASAP and save before/after clips — Staff decide if rights survive.\n"
+                    "• Losing Ticket rights still lets you defend against an opponent's Ticket, appeal, or submit a misconduct Report."
+                ),
+            },
+            {
+                "key": "cas_hosting_linking",
+                "label": "05 · Hosting, Lag & Club Linking",
+                "description": "G1/G2/G3 hosts, NA zone, 2-min swap & club link deadlines",
+                "title": "Setup, Hosting & Club Linking (Rule 5)",
+                "content": (
+                    "### Who Hosts & Allowed Zone\n"
+                    "• **Game 1:** Home Team · **Game 2:** Away Team · **Game 3:** Higher-ranked team from prior stage (Position → Pts → GD → GF → random Admin draw).\n"
+                    "• **NA Hosting Zone:** Host must be physically in **USA, Canada, Mexico, or Caribbean** (no VPN).\n"
+                    "• **Secondary Restriction (5E–5F):** If severe lag happens while hosting with an out-of-zone teammate, opponent can force a host swap (adds **`+2 mins`** once to rebuild lobby).\n\n"
+                    "### EA FC Club Linking (Rule 5B)\n"
+                    "• Link the EA Club you play with on NACL (brand-new teams get a Week 1 warning).\n"
+                    "• From Week 2+, fix a wrong/missing link by **`11:59 PM ET`** same day (`6:00 AM ET` next day if `11 PM+` kickoff) or **forfeit each affected game + 1-pt League deduction**."
+                ),
+            },
+            {
+                "key": "cas_gameplay",
+                "label": "06 · Gameplay: AMPs, FKs, Corners, Chips & Time-Wasting",
+                "description": "No height caps, 3-sec corner GK rule & play-on penalties",
+                "title": "Gameplay Rules (Rule 7)",
+                "content": (
+                    "### Allowed & Play-On Rule\n"
+                    "• **AMPs are ALLOWED** · **No player height limits** in NACL Casual.\n"
+                    "• **Never back out for gameplay violations** — keep playing and submit a Ticket with your Full-Match Stream + timestamps.\n\n"
+                    "### Violations & Penalties\n"
+                    "• **Free-Kick Wall Encroachment (7B):** In the 10 secs before a FK, no defender (except GK) between the goal and the closer of the wall or penalty spot = **`+1 goal`** to kicking team.\n"
+                    "• **Corner GK Blocking (7C):** Attackers cannot deliberately block/pin the GK on or near the goal line for **more than `3 real-life seconds`** (shared across whole team) = **goal removed**.\n"
+                    "• **Chip Shots & Crosses (7E):** No spamming chips in the box or exploiting GK chip glitches (outside-box chips banned unless GK is out of position) = **goal removed**.\n"
+                    "• **Time-Wasting (7D):** Blatantly killing the clock with no attempt to attack (proven by Full-Match Stream) = **Forfeit** (whole tie in knockout G2/G3).\n"
+                    "• **Cheating / Macros / Mods (7H):** Forfeit every game (whole tie in knockouts even in G1) + ban review."
+                ),
+            },
+            {
+                "key": "cas_backouts_dc",
+                "label": "07 · Backouts, Restarts, Mass DC & Quits",
+                "description": "10:00 backout, 90s/10m restart rules & Mass DC replay math",
+                "title": "Backouts, Disconnects & Restarts (Rule 8)",
+                "content": (
+                    "### Ordinary Backout\n"
+                    "• **1 per team per game**, at or before **`10:00`** in-game (tell the opponent clearly).\n"
+                    "• Full restart from `0:00` — valid goals before backout still count. Start restarting within **`90 seconds`**.\n"
+                    "• 2nd backout, unauthorized backout, or Quit = **Forfeit**.\n\n"
+                    "### Restart Rules (All Restarts)\n"
+                    "• Must be ready within **`10 minutes`** of leaving the original game (or it's a Quit).\n"
+                    "• **Original players ONLY** — no new subs allowed (adding someone new = Illegal Sub forfeit; red-carded players stay out).\n\n"
+                    "### Disconnects & Mass DC\n"
+                    "• **1–2 Players DC:** Play on (can use your 1 Ordinary Backout if still `<= 10:00`).\n"
+                    "• **Mass DC (`3+` players in 5 in-game mins):** Exit fast, prove on stream, keep score at 3rd DC, and replay **remaining regulation time + 3 mins** *(no +3 mins in Extra Time)*.\n"
+                    "• **2nd Mass DC in restart:** Stop and contact Staff."
+                ),
+            },
+            {
+                "key": "cas_knockouts_tickets",
+                "label": "08 · Knockouts, Scores, Objections & Tickets",
+                "description": "Aggregate/G3 rules, 10-min Admin wait & 24h/48h deadlines",
+                "title": "Formats, Scores & Tickets (Rules 6, 9–10)",
+                "content": (
+                    "### League vs. Knockout Formats (Rule 6)\n"
+                    "• **League & Cup Groups:** 2 separate games (draws stay draws; no ET/Pens; forfeiting 1 doesn't forfeit the other).\n"
+                    "• **Knockout Aggregate (No Away Goals):** If G1 is a draw & agg tied after G2 → **ET + Pens in G2** (no G3). If G1 had a winner & agg tied after G2 → **mandatory Game 3** (ET + Pens if still tied).\n"
+                    "• **Knockout Forfeits:** G1 forfeit/Quit counts in aggregate (G2 still plays). **G2 or G3 Non-Turnup/Quit = eliminated.**\n\n"
+                    "### Scores, Objections & Tickets (Rules 9–10)\n"
+                    "• **Results Due:** **`11:59 PM ET`** same day (`6:00 AM ET` if `11 PM+` kickoff or past midnight). Missed in League = **1-pt deduction**.\n"
+                    "• **Forfeit Score:** **`2-0`** (or real score if losing by 3+).\n"
+                    "• **Pre-Match Objection (10A):** Tell opponent, file Ticket, ping Admin → wait up to **`10 mins`** (clocks pause once) → play under objection. Otherwise stop by **`10:00`** (Rule 10B).\n"
+                    "• **Tickets & Appeals:** **`24h`** Non-Premium / **`48h`** Team Premium *(disciplinary appeals = `48h` for everyone)*."
+                ),
+            },
+            {
+                "key": "cas_rosters_pyramid",
+                "label": "09 · Rosters, Club Hopping, Pro/Rel & Ballon d'Or",
+                "description": "20/30 caps, Week 3/5 locks, promotion pyramid & awards",
+                "title": "Rosters, Promotion Pyramid & Awards (Rules 11–18)",
+                "content": (
+                    "### Rosters & Club Hopping (Rule 11)\n"
+                    "• **Caps:** `20` Non-Premium · `30` Team Premium. **Team Releases:** `5`/season Non-Premium · Unlimited Premium.\n"
+                    "• **Self-Releases:** Anyone in Week 1; after that **Server Booster** (1 per 14 days) or **Gold Premium** (unlimited) while window is open.\n"
+                    "• **Roster Locks (`11:59 PM ET`):** L1/L2 close end of **Week 3** (Non-Premium) / **Week 5** (Premium). Entry closes 2nd-last week before playoffs (Non-Premium) / last week (Premium).\n"
+                    "• **No Club Hopping:** Leave Team A and join Team B = **cannot return to Team A that season**.\n\n"
+                    "### Folding, Pyramid & Ballon d'Or (Rules 12–16)\n"
+                    "• **Mid-Season Folding:** Indefinite **Manager Ban** (only NACL Founder can lift). Folding before **70%** of Regular Season without replacement can void all results.\n"
+                    "• **Pyramid:** L1 bottom 2 per Conf relegate · L2 1st promotes, 2nd–3rd Promotion Playoffs, 6th Relegation Playoff, 7th–8th relegate · Entry 4 Semi-Finalists + QF Losers Playoff winner promote (merit promotion is mandatory).\n"
+                    "• **Ballon d'Or:** 80% Board / 20% Community (L1, L2, Champions Cup & GGG Cup only; **no campaigning** or disqualified)."
+                ),
+            },
+        ],
+    }
+
+
 def load_league_rules_store() -> Dict[str, Any]:
     data: Dict[str, Any] = {"leagues": {}}
     if LEAGUE_RULES_FILE.exists():
@@ -507,6 +757,7 @@ def load_league_rules_store() -> Dict[str, Any]:
     defaults = [
         ("PCA", PCA_CONTENT_VERSION, _default_pca_league),
         ("NACL", NACL_CONTENT_VERSION, _default_nacl_league),
+        ("NACL-CAS", NACL_CAS_CONTENT_VERSION, _default_nacl_cas_league),
     ]
     for code, version, builder in defaults:
         existing = leagues.get(code)
@@ -559,6 +810,7 @@ def build_quick_guide_embed(
     code = league.get("code", "LEAGUE")
     name = league.get("name", code)
     season = league.get("season", "")
+    official_url = (league.get("official_url") or "").strip()
     header_tag = f"{code} RULEBOOK  —  PREVIEW" if is_preview else f"{code} OFFICIAL RULEBOOK"
 
     lines: List[str] = [
@@ -573,7 +825,12 @@ def build_quick_guide_embed(
         lines.append("")
 
     lines.append("━━━━━━━━━━━━━━━━━━━━")
-    lines.append("-# Select any topic in the menu below to read the full rules privately.")
+    if official_url:
+        lines.append(
+            f"-# Pick a topic below for full details, or read the [Official {code} Rulebook]({official_url})."
+        )
+    else:
+        lines.append("-# Select any topic in the menu below to read the full rules privately.")
 
     desc = "\n".join(lines).strip()
     if len(desc) > 4000:
@@ -593,7 +850,9 @@ def build_detail_section_embed(
 ) -> discord.Embed:
     code = league.get("code", "LEAGUE")
     season = league.get("season", "")
-    desc = f"# {sec['title']}\n-# {code}  •  {season}\n━━━━━━━━━━━━━━━━━━━━\n\n{sec['content']}"
+    official_url = (league.get("official_url") or "").strip()
+    footer_note = f"\n\n-# Full source: [Official {code} Rulebook]({official_url})" if official_url else ""
+    desc = f"# {sec['title']}\n-# {code}  •  {season}\n━━━━━━━━━━━━━━━━━━━━\n\n{sec['content']}{footer_note}"
     if len(desc) > 4000:
         desc = desc[:3980].rstrip() + "\n…*(truncated)*"
 
@@ -610,6 +869,7 @@ def build_checklist_embed(
 ) -> discord.Embed:
     code = league.get("code", "LEAGUE")
     chk = league.get("matchday_checklist", {})
+    official_url = (league.get("official_url") or "").strip()
     lines = [
         f"# {code} Pre-Kickoff Checklist",
         f"-# {league.get('season', '')}",
@@ -618,9 +878,9 @@ def build_checklist_embed(
     ]
     labels = [
         ("kickoff", "⏳ Kickoff & Grace Period"),
-        ("builds", "📏 Heights & Halftime Check"),
-        ("minimums", "⚖️ Minimums, ANY & GK"),
-        ("subs_exploits", "🚫 Subs & Gameplay"),
+        ("builds", "📏 Heights & Builds"),
+        ("minimums", "⚖️ Minimums, Lineups & Subs"),
+        ("subs_exploits", "🚫 Gameplay & Violations"),
         ("lobby", "🔌 Hosting & Restarts"),
         ("streaming", "🎥 Streaming & Deadlines"),
     ]
@@ -628,6 +888,8 @@ def build_checklist_embed(
         if chk.get(k):
             lines.append(f"**{title}**\n{chk[k]}")
             lines.append("")
+    if official_url:
+        lines.append(f"-# Full source: [Official {code} Rulebook]({official_url})")
 
     embed = discord.Embed(description="\n".join(lines).strip()[:4000], color=ROYAL_GOLD)
     icon_url = guild.icon.url if (guild and guild.icon) else None
@@ -671,13 +933,24 @@ class LeagueRulesView(discord.ui.View):
             self.add_item(sel)
 
         btn_chk = discord.ui.Button(
-            label="Quick Matchday Checklist",
+            label="Quick Checklist",
             style=discord.ButtonStyle.secondary,
             custom_id=f"nrfc_lrules:{self.league_code}:checklist",
             row=1,
         )
         btn_chk.callback = self._on_checklist
         self.add_item(btn_chk)
+
+        official_url = (league.get("official_url") or "").strip()
+        if official_url:
+            self.add_item(
+                discord.ui.Button(
+                    label="Official Rulebook",
+                    style=discord.ButtonStyle.link,
+                    url=official_url,
+                    row=1,
+                )
+            )
 
     async def _on_select_section(self, interaction: discord.Interaction):
         league = self.cog.store.get("leagues", {}).get(self.league_code)
@@ -704,7 +977,7 @@ class LeagueRulesView(discord.ui.View):
 class LeagueRulesCog(commands.Cog):
     lrules_group = app_commands.Group(
         name="leaguerules",
-        description="View and manage official league rulebooks (PCA, NACL, etc.)",
+        description="View and manage official league rulebooks (PCA, NACL, NACL-CAS)",
     )
 
     def __init__(self, bot: commands.Bot):
@@ -727,7 +1000,7 @@ class LeagueRulesCog(commands.Cog):
         return choices[:25]
 
     @lrules_group.command(name="view", description="Open a league's Quick Guide & full rulebook privately")
-    @app_commands.describe(league="League code (e.g., PCA or NACL)")
+    @app_commands.describe(league="League code (PCA, NACL, or NACL-CAS)")
     @app_commands.autocomplete(league=_league_autocomplete)
     async def lrules_view(self, interaction: discord.Interaction, league: str = "PCA"):
         code = league.strip().upper()
@@ -740,7 +1013,7 @@ class LeagueRulesCog(commands.Cog):
         await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
     @lrules_group.command(name="preview", description="Management preview of a league rulebook card before posting")
-    @app_commands.describe(league="League code (e.g., PCA or NACL)")
+    @app_commands.describe(league="League code (PCA, NACL, or NACL-CAS)")
     @app_commands.autocomplete(league=_league_autocomplete)
     async def lrules_preview(self, interaction: discord.Interaction, league: str = "PCA"):
         if not _is_admin(interaction.user):
@@ -754,7 +1027,7 @@ class LeagueRulesCog(commands.Cog):
         embed = build_quick_guide_embed(lg, interaction.guild, is_preview=True)
         view = LeagueRulesView(self, code)
         await interaction.response.send_message(
-            content=f"**Private Preview** — Test the dropdown below, then run `/leaguerules post league:{code}` when ready:",
+            content=f"**Private Preview** — Test the dropdown & Official Rulebook link below, then run `/leaguerules post league:{code}` when ready:",
             embed=embed,
             view=view,
             ephemeral=True,
@@ -762,7 +1035,7 @@ class LeagueRulesCog(commands.Cog):
 
     @lrules_group.command(name="post", description="Post the official league rulebook card + dropdown to a channel (no ping)")
     @app_commands.describe(
-        league="League code (e.g., PCA or NACL)",
+        league="League code (PCA, NACL, or NACL-CAS)",
         channel="Target rules channel (defaults to current channel or saved league rules channel)",
     )
     @app_commands.autocomplete(league=_league_autocomplete)
@@ -810,7 +1083,7 @@ class LeagueRulesCog(commands.Cog):
         )
 
     @lrules_group.command(name="update", description="Update the live posted league rulebook message in-place")
-    @app_commands.describe(league="League code (e.g., PCA or NACL)")
+    @app_commands.describe(league="League code (PCA, NACL, or NACL-CAS)")
     @app_commands.autocomplete(league=_league_autocomplete)
     async def lrules_update(self, interaction: discord.Interaction, league: str = "PCA"):
         if not _is_admin(interaction.user):
@@ -848,7 +1121,7 @@ class LeagueRulesCog(commands.Cog):
 
     @lrules_group.command(name="channels", description="Link a league's Rules, Scoreboard, and Fixture channels for auto-announcements")
     @app_commands.describe(
-        league="League code (e.g., PCA or NACL)",
+        league="League code (PCA, NACL, or NACL-CAS)",
         rules_channel="Channel where this league's rules live",
         scoreboard_channel="Channel for this league's lineup / scoreboard",
         fixture_channel="Channel for this league's fixtures",

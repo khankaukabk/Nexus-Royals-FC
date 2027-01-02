@@ -1190,7 +1190,7 @@ class ScheduleCog(commands.Cog):
         if meta_parts:
             lines.append(" • ".join(meta_parts))
 
-        if not is_archive and guild:
+        if lg_days and not is_archive and guild:
             avail_cid = cfg.get("availability_channel_id", DEFAULT_AVAILABILITY_CHANNEL_ID)
             chs = self._resolve_league_channels(guild, cfg, code_up)
             nav_bits = [f"RSVP: <#{avail_cid}>"]
@@ -1199,7 +1199,8 @@ class ScheduleCog(commands.Cog):
             if chs.get("lineup"):
                 nav_bits.append(f"Scoreboard: {chs['lineup'].mention}")
             lines.append(" • ".join(nav_bits))
-        lines.append("")
+        if lg_days or meta_parts:
+            lines.append("")
 
         if lg_days:
             for day_name, d, ms in lg_days:
@@ -1258,11 +1259,12 @@ class ScheduleCog(commands.Cog):
         else:
             if comp_meta:
                 lines.append(
-                    f"{comp_meta.get('badge', '🏆')} **{comp_meta.get('name', board['title'])} — {comp_meta.get('result', 'COMPLETED')}**"
+                    f"> {comp_meta.get('badge', '🏆')} **{comp_meta.get('name', board['title'])} — {comp_meta.get('result', 'COMPLETED')}**"
                 )
-            lines.append(f"> ⏳ **No {code_up} fixtures scheduled yet for {week_lbl}.**")
-            main_cid = cfg.get("channel_id", DEFAULT_SCHEDULE_CHANNEL_ID)
-            lines.append(f"*Auto-synced with <#{main_cid}> — updates in-place once matches drop.*")
+                lines.append("> *Upcoming fixtures will be posted here once announced.*")
+            else:
+                lines.append("> ⏳ **No fixtures scheduled this week.**")
+                lines.append("> *Matches will be posted here once announced.*")
 
         desc = "\n".join(lines).strip()
         if len(desc) > 4000:

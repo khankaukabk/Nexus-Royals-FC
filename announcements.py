@@ -1,0 +1,619 @@
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+from leaguerules import get_league_profile
+
+ROYAL_GOLD = 0xC9A227
+EST_TZ = ZoneInfo("America/New_York")
+
+SCHEDULE_DATA_FILE = Path("schedule_data.json")
+ANNOUNCE_CONFIG_FILE = Path(".announce_config.json")
+DEFAULT_AVAILABILITY_CHANNEL_ID = 1542646321817587852
+
+DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+DAY_ABBR = {
+    "Monday": "MON",
+    "Tuesday": "TUE",
+    "Wednesday": "WED",
+    "Thursday": "THU",
+    "Friday": "FRI",
+    "Saturday": "SAT",
+    "Sunday": "SUN",
+}
+
+ANNOUNCE_CHANNEL_KEYWORDS = ("announcement", "announcements", "matchday-announce")
+STREAMS_CHANNEL_KEYWORDS = ("live-streams", "streams")
+
+
+def _is_admin(user: discord.abc.User) -> bool:
+    if not isinstance(user, discord.Member):
+        return False
+    perms = user.guild_permissions
+    return perms.administrator or perms.manage_guild
+
+
+def _find_comp_role_mention(guild: Optional[discord.Guild]) -> str:
+    if not guild:
+        return "**@Comp**"
+    for target in ("comp", "comp player", "comp players", "competitive"):
+        for role in guild.roles:
+            if role.name.strip().lower() == target:
+                return role.mention
+    for kw in ("comp player", "competitive", "comp"):
+        for role in guild.roles:
+            rname = role.name.strip().lower()
+            if rname.startswith(kw) or f" {kw}" in rname:
+                return role.mention
+    return "**@Comp**"
+
+
+def _find_channel_by_keywords(
+    guild: Optional[discord.Guild], keywords: tuple[str, ...]
+) -> Optional[discord.TextChannel]:
+    if not guild:
+        return None
+    for kw in keywords:
+        for ch in guild.text_channels:
+            if kw in ch.name.lower():
+                perms = ch.permissions_for(guild.me)
+                if perms.send_messages and perms.embed_links:
+                    return ch
+    return None
+
+
+def _load_schedule_guild(guild_id: int) -> Optional[Dict[str, Any]]:
+    if not SCHEDULE_DATA_FILE.exists():
+        return None
+    try:
+        data = json.loads(SCHEDULE_DATA_FILE.read_text(encoding="utf-8"))
+        return (data.get("guilds") or {}).get(str(guild_id))
+    except Exception:
+        return None
+
+
+def _find_active_league_meta(sched_cfg: Dict[str, Any], league_name: str) -> Optional[Dict[str, Any]]:
+    target = (league_name or "").strip().lower()
+    for lg in sched_cfg.get("active_leagues", []):
+        if (lg.get("name") or "").strip().lower() == target:
+            return lg
+    return None
+
+
+def _default_intro(
+    day_name: str,
+    league_name: str,
+    event_type: str,
+    matches: List[Dict[str, Any]],
+    prize: str,
+    standing: str,
+) -> str:
+    real_opps = [
+        m.get("opponent", "TBD")
+        for m in matches
+        if (m.get("home_away") or "").strip().lower() != "ff"
+    ]
+    prize_bit = f" with **{prize}** on the line" if prize else ""
+    standing_bit = f" (currently **{standing}**)" if standing else ""
+
+    if event_type == "final":
+        opp_str = f" against **{real_opps[0]}**" if len(real_opps) == 1 else ""
+        return (
+            f"This is what we worked for, Advantage Royals! {day_name} night we compete in the "
+            f"**{league_name} Final**{opp_str}{prize_bit}. Bring 100% energy, lock-in, and championship composure from the first whistle — let's bring the trophy home! 👑🔥"
+        )
+    if event_type == "playoffs":
+        g_cnt = len(real_opps)
+        g_txt = f"{g_cnt} huge playoff match{'es' if g_cnt != 1 else ''}" if g_cnt else "playoff action"
+        return (
+            f"Playoff football is here, Advantage Royals! {day_name} night we have {g_txt} in **{league_name}**{prize_bit}. "
+            f"Every tackle, pass, and minute counts — stay sharp, play disciplined, and advance! 👑🔥"
+        )
+
+    g_cnt = len(real_opps)
+    g_txt = f"**{g_cnt}** scheduled match{'es' if g_cnt != 1 else ''}" if g_cnt else "matchday action"
+    return (
+        f"Matchday is here, Advantage Royals! {day_name} night we take the pitch in **{league_name}**{standing_bit} "
+        f"for {g_txt}{prize_bit}. Bring full focus, clean communication, and discipline from the opening whistle! 👑🔥"
+    )
+
+
+def _default_format_block(event_type: str) -> str:
+    if event_type == "final":
+        return (
+            "• **Championship Format:** Single-game / Final rules apply — check tiebreakers before kickoff.\n"
+            "• **Tiebreaker:** If level after 90 minutes, follow league Extra Time & Penalties rules."
+        )
+    if event_type == "playoffs":
+        return (
+            "• **Knockout Stakes:** Stay locked in across every leg — check aggregate, Extra Time, and Game 3 rules."
+        )
+    return ""
+
+
+def _compute_warmup_display(warmup_str: str, matches: List[Dict[str, Any]]) -> str:
+    cleaned = (warmup_str or "").strip()
+    valid_ts = sorted(int(m["timestamp"]) for m in matches if m.get("timestamp"))
+    if not cleaned:
+        if valid_ts:
+            w_ts = valid_ts[0] - 1800  # 30 mins before Game 1
+            w_lbl = datetime.fromtimestamp(w_ts, tz=EST_TZ).strftime("%I:%M %p EST").lstrip("0")
+            return f"**{w_lbl}** • <t:{w_ts}:t> (<t:{w_ts}:R>)"
+        return "**8:00 PM EST**"
+
+    # Try to parse custom EST time on the same date as Game 1 for local timestamp
+    if valid_ts:
+        base_dt = datetime.fromtimestamp(valid_ts[0], tz=EST_TZ)
+        t_clean = re.sub(r"\s*(EST|EDT|ET)\s*$", "", cleaned, flags=re.IGNORECASE).strip().upper()
+        t_clean = re.sub(r"(AM|PM)$", r" \1", t_clean).strip()
+        t_clean = re.sub(r"\s+", " ", t_clean)
+        for fmt in ("%I:%M %p", "%I %p", "%H:%M"):
+            try:
+                parsed = datetime.strptime(t_clean, fmt)
+                w_dt = base_dt.replace(hour=parsed.hour, minute=parsed.minute, second=0)
+                w_ts = int(w_dt.timestamp())
+                w_lbl = w_dt.strftime("%I:%M %p EST").lstrip("0")
+                return f"**{w_lbl}** • <t:{w_ts}:t> (<t:{w_ts}:R>)"
+            except ValueError:
+                continue
+    return f"**{cleaned}**"
+
+
+def build_announcement_embed(
+    draft: Dict[str, Any],
+    guild: Optional[discord.Guild] = None,
+    is_preview: bool = False,
+) -> discord.Embed:
+    day_name: str = draft["day_name"]
+    date_label: str = draft.get("date_label", "")
+    league_name: str = draft.get("league_name", "Matchday")
+    event_type: str = draft.get("event_type", "regular")
+    standing: str = draft.get("standing", "")
+    prize: str = draft.get("prize", "")
+    matches: List[Dict[str, Any]] = draft.get("matches", [])
+    tbd_text: str = draft.get("tbd_text", "")
+    tbd_ts: Optional[int] = draft.get("tbd_timestamp")
+    tbd_tlabel: str = draft.get("tbd_time_label", "")
+    intro: str = draft.get("intro", "").strip()
+    format_block: str = draft.get("format_block", "").strip()
+    reserves_on: bool = bool(draft.get("reserves_shoutout", True))
+    warmup_display: str = draft.get("warmup_display", "**8:00 PM EST**")
+
+    day_short = DAY_ABBR.get(day_name, day_name[:3].upper())
+    date_tag = f"{day_short}, {date_label}" if date_label else day_name.upper()
+
+    if event_type == "final":
+        headline = f"🏆 CHAMPIONSHIP MATCHDAY: {league_name.upper()} FINAL"
+    elif event_type == "playoffs":
+        headline = f"🏆 PLAYOFF MATCHDAY: {league_name.upper()}"
+    else:
+        headline = f"⚔️ MATCHDAY: {league_name.upper()}"
+
+    meta_bits = [date_tag]
+    if standing:
+        meta_bits.append(f"Standing {standing}")
+    if prize:
+        meta_bits.append(f"💰 {prize} Prize" if "prize" not in prize.lower() else f"💰 {prize}")
+
+    lines: List[str] = [
+        f"# {headline}",
+        f"-# {'  •  '.join(meta_bits)}",
+        "",
+    ]
+    if intro:
+        lines.extend([intro, ""])
+
+    if format_block:
+        fmt_title = "⚡ FINAL MATCH FORMAT" if event_type == "final" else "⚡ PLAYOFF FORMAT"
+        lines.extend([f"### {fmt_title}", format_block, ""])
+
+    if reserves_on:
+        lines.extend(
+            [
+                "🙌 **SHOUTOUT TO OUR RESERVES:** Huge appreciation to our reserves for staying ready and supporting the squad — every starter spot is earned, and you are always considered when you step in based on availability and performance.",
+                "",
+            ]
+        )
+
+    # Pull league rules & channel links from leaguerules.py
+    lg_profile = get_league_profile(league_name)
+    lg_channels = (lg_profile or {}).get("channels") or {}
+    chk = (lg_profile or {}).get("matchday_checklist") or {}
+
+    rules_ch_id = lg_channels.get("rules_channel_id")
+    scoreboard_ch_id = lg_channels.get("scoreboard_channel_id")
+    fixture_ch_id = lg_channels.get("fixture_channel_id") or draft.get("schedule_channel_id")
+    avail_ch_id = draft.get("availability_channel_id") or DEFAULT_AVAILABILITY_CHANNEL_ID
+    streams_ch = _find_channel_by_keywords(guild, STREAMS_CHANNEL_KEYWORDS)
+
+    rules_ref = f"<#{rules_ch_id}>" if rules_ch_id else f"`/leaguerules view` ({league_name})"
+    scoreboard_ref = f"<#{scoreboard_ch_id}>" if scoreboard_ch_id else "the starting lineup"
+    fixture_ref = f"<#{fixture_ch_id}>" if fixture_ch_id else "Match Schedule"
+    streams_ref = streams_ch.mention if streams_ch else "`#live-streams`"
+
+    lines.append("### ⚠️ MANDATORY MATCHDAY REQUIREMENTS")
+    if chk.get("builds"):
+        lines.append(f"📏 **Player Builds:** {chk['builds']}")
+    if chk.get("kickoff"):
+        lines.append(f"⏳ **Kickoff & Grace Period:** {chk['kickoff']}")
+    if chk.get("minimums"):
+        lines.append(f"⚖️ **Minimums & Lineups:** {chk['minimums']}")
+    if chk.get("subs_exploits"):
+        lines.append(f"🚫 **In-Game Rules:** {chk['subs_exploits']}")
+    if chk.get("lobby"):
+        lines.append(f"🔌 **Hosting & Restarts:** {chk['lobby']}")
+
+    lines.append(
+        f"⏱️ **Warm-Up & Next Man Up:** Warm-up starts at {warmup_display}. If you're listed in {scoreboard_ref} and fail to show or communicate, a reserve steps straight in."
+    )
+    if chk.get("streaming"):
+        lines.append(f"📹 **Streaming:** {chk['streaming']} Drop links in {streams_ref}.")
+    else:
+        lines.append(f"📹 **Streaming:** At least one player must stream from 0:00 to full time — drop links in {streams_ref}.")
+
+    lines.append(
+        f"📋 **RSVP & Rules:** Confirm availability in <#{avail_ch_id}> and review {rules_ref} before kickoff."
+    )
+    lines.append(
+        "🔒 **Match Commitment:** Do NOT leave mid-session. If you RSVP'd to play, stay locked in through the final whistle."
+    )
+
+    lines.extend(["", "━━━━━━━━━━━━━━━━━━━━", ""])
+    lines.append(f"### ⚽ {day_name.upper()}'S FIXTURES ({fixture_ref})")
+    lines.append(f"• **Warm-Up:** {warmup_display}")
+    lines.append("")
+
+    if matches:
+        for m in sorted(matches, key=lambda x: int(x.get("timestamp") or 0)):
+            ts = m.get("timestamp")
+            t_label = m.get("time_label") or "TBD"
+            time_str = f"**{t_label}** • <t:{ts}:t> (<t:{ts}:R>)" if ts else f"**{t_label}**"
+            ha = (m.get("home_away") or "Home").strip().lower()
+            opp = m.get("opponent") or "TBD"
+            if ha == "ff":
+                fix_line = f"> ⏭️ **{opp}**"
+            elif ha == "away":
+                fix_line = f"> {opp} vs **Nexus Royals FC** *(A)*"
+            elif ha == "home":
+                fix_line = f"> **Nexus Royals FC** vs {opp} *(H)*"
+            else:
+                fix_line = f"> **Nexus Royals FC** vs {opp}"
+            note = (m.get("note") or "").strip()
+            if note:
+                fix_line += f"\n-# {note}"
+            icon = "🏆" if event_type == "final" else "⚽"
+            lines.append(f"{icon} {time_str}\n{fix_line}")
+            lines.append("")
+    elif tbd_text:
+        t_str = f"**{tbd_tlabel or 'Kickoff TBD'}** • <t:{tbd_ts}:t> (<t:{tbd_ts}:R>)" if tbd_ts else f"**{tbd_tlabel or 'Kickoff TBD'}**"
+        lines.append(f"⏳ {t_str}\n> **{tbd_text}**")
+        lines.append("")
+    else:
+        lines.append("• Fixtures pending in `#match-schedule`.")
+
+    desc = "\n".join(lines).strip()
+    if len(desc) > 4000:
+        desc = desc[:3980].rstrip() + "\n…*(truncated)*"
+
+    embed = discord.Embed(description=desc, color=ROYAL_GOLD)
+    icon_url = guild.icon.url if (guild and guild.icon) else None
+    author_lbl = (
+        f"NEXUS ROYALS FC  —  {league_name.upper()} ANNOUNCEMENT (PREVIEW)"
+        if is_preview
+        else f"NEXUS ROYALS FC  —  {league_name.upper()} MATCHDAY"
+    )
+    embed.set_author(name=author_lbl, icon_url=icon_url)
+    embed.set_footer(
+        text=f"👑 Advantage Royals!  •  {league_name} ({date_tag})",
+        icon_url=icon_url,
+    )
+    return embed
+
+
+class AnnounceEditModal(discord.ui.Modal, title="Edit Matchday Announcement"):
+    intro_input = discord.ui.TextInput(
+        label="Hype / Intro Paragraph",
+        style=discord.TextStyle.paragraph,
+        required=True,
+        max_length=700,
+    )
+    warmup_input = discord.ui.TextInput(
+        label="Warm-Up Time (EST, e.g. 8:00 PM EST)",
+        style=discord.TextStyle.short,
+        required=False,
+        max_length=40,
+    )
+    format_input = discord.ui.TextInput(
+        label="Optional Format / Tiebreaker Note",
+        placeholder="Leave blank for regular season, or enter Final/Playoff format details",
+        style=discord.TextStyle.paragraph,
+        required=False,
+        max_length=400,
+    )
+
+    def __init__(self, parent_view: "AnnouncePreviewView"):
+        super().__init__()
+        self.parent_view = parent_view
+        self.intro_input.default = parent_view.draft.get("intro", "")[:700]
+        self.warmup_input.default = parent_view.draft.get("warmup_raw", "")[:40]
+        self.format_input.default = parent_view.draft.get("format_block", "")[:400]
+
+    async def on_submit(self, interaction: discord.Interaction):
+        d = self.parent_view.draft
+        d["intro"] = self.intro_input.value.strip()
+        d["warmup_raw"] = (self.warmup_input.value or "").strip()
+        d["warmup_display"] = _compute_warmup_display(d["warmup_raw"], d.get("matches", []))
+        d["format_block"] = (self.format_input.value or "").strip()
+
+        embed = build_announcement_embed(d, interaction.guild, is_preview=True)
+        header = self.parent_view.header_text(interaction.guild)
+        await interaction.response.edit_message(content=header, embed=embed, view=self.parent_view)
+
+
+class AnnouncePreviewView(discord.ui.View):
+    def __init__(self, cog: "AnnouncementsCog", target_channel_id: int, draft: Dict[str, Any]):
+        super().__init__(timeout=600)
+        self.cog = cog
+        self.target_channel_id = target_channel_id
+        self.draft = draft
+        self._build_items()
+
+    def header_text(self, guild: Optional[discord.Guild]) -> str:
+        ch = guild.get_channel(self.target_channel_id) if guild else None
+        ch_lbl = ch.mention if ch else "**Unknown Channel**"
+        ping_on = bool(self.draft.get("ping_comp", True))
+        ping_lbl = _find_comp_role_mention(guild) if ping_on else "`No Ping (Silent)`"
+        lg_match = get_league_profile(self.draft.get("league_name", ""))
+        rules_status = f"`{lg_match['code']}` rules auto-synced" if lg_match else "No matching rulebook in `/leaguerules`"
+        return (
+            f"**Matchday Announcement Preview**\n"
+            f"• **Target:** {ch_lbl}  ·  **Ping:** {ping_lbl}\n"
+            f"• **Synced:** Fixtures from `#match-schedule` · {rules_status}\n"
+            "-# Review below and tap **Post Announcement** when ready:"
+        )
+
+    def _build_items(self) -> None:
+        self.clear_items()
+        btn_post = discord.ui.Button(label="Post Announcement", style=discord.ButtonStyle.success, row=0)
+        btn_post.callback = self._on_post
+        self.add_item(btn_post)
+
+        btn_edit = discord.ui.Button(label="Edit Intro", style=discord.ButtonStyle.secondary, row=0)
+        btn_edit.callback = self._on_edit
+        self.add_item(btn_edit)
+
+        btn_cancel = discord.ui.Button(label="Discard", style=discord.ButtonStyle.danger, row=0)
+        btn_cancel.callback = self._on_discard
+        self.add_item(btn_cancel)
+
+        res_on = bool(self.draft.get("reserves_shoutout", True))
+        btn_res = discord.ui.Button(
+            label=f"Reserves: {'ON' if res_on else 'OFF'}",
+            style=discord.ButtonStyle.secondary,
+            row=1,
+        )
+        btn_res.callback = self._on_toggle_reserves
+        self.add_item(btn_res)
+
+        ping_on = bool(self.draft.get("ping_comp", True))
+        btn_ping = discord.ui.Button(
+            label=f"Ping @Comp: {'ON' if ping_on else 'OFF'}",
+            style=discord.ButtonStyle.secondary,
+            row=1,
+        )
+        btn_ping.callback = self._on_toggle_ping
+        self.add_item(btn_ping)
+
+    async def _on_post(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        guild = interaction.guild
+        ch = guild.get_channel(self.target_channel_id) if guild else None
+        if not isinstance(ch, discord.TextChannel):
+            await interaction.edit_original_response(content="Could not find target announcement channel.", embed=None, view=None)
+            return
+
+        embed = build_announcement_embed(self.draft, guild, is_preview=False)
+        ping_on = bool(self.draft.get("ping_comp", True))
+        content = _find_comp_role_mention(guild) if ping_on else None
+        mentions = discord.AllowedMentions(roles=True, users=False, everyone=False) if ping_on else discord.AllowedMentions.none()
+
+        sent = await ch.send(content=content, embed=embed, allowed_mentions=mentions)
+        await interaction.edit_original_response(
+            content=f"Posted **{self.draft['league_name']} ({self.draft['day_name']})** announcement in {ch.mention} (Message ID `{sent.id}`).",
+            embed=None,
+            view=None,
+        )
+
+    async def _on_edit(self, interaction: discord.Interaction):
+        await interaction.response.send_modal(AnnounceEditModal(self))
+
+    async def _on_toggle_reserves(self, interaction: discord.Interaction):
+        self.draft["reserves_shoutout"] = not self.draft.get("reserves_shoutout", True)
+        self._build_items()
+        embed = build_announcement_embed(self.draft, interaction.guild, is_preview=True)
+        await interaction.response.edit_message(content=self.header_text(interaction.guild), embed=embed, view=self)
+
+    async def _on_toggle_ping(self, interaction: discord.Interaction):
+        self.draft["ping_comp"] = not self.draft.get("ping_comp", True)
+        self._build_items()
+        embed = build_announcement_embed(self.draft, interaction.guild, is_preview=True)
+        await interaction.response.edit_message(content=self.header_text(interaction.guild), embed=embed, view=self)
+
+    async def _on_discard(self, interaction: discord.Interaction):
+        await interaction.response.edit_message(content="Matchday announcement draft discarded.", embed=None, view=None)
+
+
+class AnnouncementsCog(commands.Cog):
+    announce_group = app_commands.Group(
+        name="announce",
+        description="Auto-synced Matchday Announcements from #match-schedule & League Rules",
+        default_permissions=discord.Permissions(manage_messages=True),
+    )
+
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        self.config: Dict[str, Any] = self._load_config()
+
+    def _load_config(self) -> Dict[str, Any]:
+        if ANNOUNCE_CONFIG_FILE.exists():
+            try:
+                return json.loads(ANNOUNCE_CONFIG_FILE.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        return {"guilds": {}}
+
+    def _save_config(self) -> None:
+        ANNOUNCE_CONFIG_FILE.write_text(json.dumps(self.config, indent=2), encoding="utf-8")
+
+    def _resolve_announce_channel(
+        self, guild: discord.Guild, fallback: Optional[discord.abc.GuildChannel]
+    ) -> Optional[discord.TextChannel]:
+        gcfg = (self.config.get("guilds") or {}).get(str(guild.id), {})
+        cid = gcfg.get("channel_id")
+        if cid:
+            ch = guild.get_channel(int(cid))
+            if isinstance(ch, discord.TextChannel):
+                return ch
+        auto = _find_channel_by_keywords(guild, ANNOUNCE_CHANNEL_KEYWORDS)
+        if auto:
+            return auto
+        if isinstance(fallback, discord.TextChannel):
+            return fallback
+        return None
+
+    @announce_group.command(name="channel", description="Set the default channel where Matchday Announcements post")
+    @app_commands.describe(channel="Your server's Announcements channel")
+    async def announce_channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
+        if not _is_admin(interaction.user):
+            await interaction.response.send_message("Club Management only.", ephemeral=True)
+            return
+        self.config.setdefault("guilds", {}).setdefault(str(interaction.guild_id), {})["channel_id"] = str(channel.id)
+        self._save_config()
+        await interaction.response.send_message(
+            f"Default Matchday Announcements channel set to {channel.mention}.",
+            ephemeral=True,
+        )
+
+    @announce_group.command(
+        name="matchday",
+        description="Auto-pull fixtures from #match-schedule & league rules into a ready-to-post announcement",
+    )
+    @app_commands.describe(
+        day="Matchday to pull from schedule_data.json (defaults to today in EST)",
+        event_type="Regular Season, Playoffs, or Final layout",
+        warmup="Optional warm-up time in EST (defaults to 30 mins before Game 1)",
+        channel="Optional channel override (defaults to your Announcements channel)",
+    )
+    @app_commands.choices(
+        day=[app_commands.Choice(name="Today (Auto EST)", value="TODAY")]
+        + [app_commands.Choice(name=d, value=d) for d in DAY_ORDER],
+        event_type=[
+            app_commands.Choice(name="Regular Season", value="regular"),
+            app_commands.Choice(name="Playoffs", value="playoffs"),
+            app_commands.Choice(name="Championship Final", value="final"),
+        ],
+    )
+    async def announce_matchday(
+        self,
+        interaction: discord.Interaction,
+        day: Optional[app_commands.Choice[str]] = None,
+        event_type: Optional[app_commands.Choice[str]] = None,
+        warmup: Optional[str] = None,
+        channel: Optional[discord.TextChannel] = None,
+    ):
+        if not _is_admin(interaction.user):
+            await interaction.response.send_message("Club Management only.", ephemeral=True)
+            return
+
+        guild = interaction.guild
+        if not guild:
+            await interaction.response.send_message("Run this inside your server.", ephemeral=True)
+            return
+
+        sched_cfg = _load_schedule_guild(guild.id)
+        if not sched_cfg:
+            await interaction.response.send_message(
+                "No schedule found in `schedule_data.json` yet. Add matches with `/schedule add_match` first.",
+                ephemeral=True,
+            )
+            return
+
+        chosen_day = day.value if day else "TODAY"
+        if chosen_day == "TODAY":
+            chosen_day = datetime.now(EST_TZ).strftime("%A")
+
+        day_data = (sched_cfg.get("days") or {}).get(chosen_day)
+        if not day_data or (not day_data.get("matches") and not day_data.get("tbd_text")):
+            avail_days = [
+                d for d in DAY_ORDER
+                if (sched_cfg.get("days") or {}).get(d)
+                and (sched_cfg["days"][d].get("matches") or sched_cfg["days"][d].get("tbd_text"))
+            ]
+            hint = f" Scheduled days right now: **{', '.join(avail_days)}**." if avail_days else ""
+            await interaction.response.send_message(
+                f"No fixtures found for **{chosen_day}** in `#match-schedule`.{hint}",
+                ephemeral=True,
+            )
+            return
+
+        target_ch = channel or self._resolve_announce_channel(guild, interaction.channel)
+        if not target_ch:
+            await interaction.response.send_message(
+                "Could not find your Announcements channel. Set it once with `/announce channel`.",
+                ephemeral=True,
+            )
+            return
+
+        league_name = (day_data.get("league") or "Matchday").strip()
+        lg_meta = _find_active_league_meta(sched_cfg, league_name) or {}
+        ev_type = event_type.value if event_type else "regular"
+        matches = day_data.get("matches") or []
+        warmup_raw = (warmup or "").strip()
+
+        draft = {
+            "day_name": chosen_day,
+            "date_label": day_data.get("date_label", ""),
+            "league_name": league_name,
+            "event_type": ev_type,
+            "standing": lg_meta.get("standing", ""),
+            "prize": lg_meta.get("prize", ""),
+            "matches": matches,
+            "tbd_text": day_data.get("tbd_text", ""),
+            "tbd_timestamp": day_data.get("tbd_timestamp"),
+            "tbd_time_label": day_data.get("tbd_time_label", ""),
+            "schedule_channel_id": sched_cfg.get("channel_id"),
+            "availability_channel_id": sched_cfg.get("availability_channel_id", DEFAULT_AVAILABILITY_CHANNEL_ID),
+            "warmup_raw": warmup_raw,
+            "warmup_display": _compute_warmup_display(warmup_raw, matches),
+            "intro": _default_intro(
+                chosen_day,
+                league_name,
+                ev_type,
+                matches,
+                lg_meta.get("prize", ""),
+                lg_meta.get("standing", ""),
+            ),
+            "format_block": _default_format_block(ev_type),
+            "reserves_shoutout": True,
+            "ping_comp": True,
+        }
+
+        view = AnnouncePreviewView(self, target_ch.id, draft)
+        embed = build_announcement_embed(draft, guild, is_preview=True)
+        await interaction.response.send_message(
+            content=view.header_text(guild),
+            embed=embed,
+            view=view,
+            ephemeral=True,
+        )
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(AnnouncementsCog(bot))

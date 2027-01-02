@@ -37,7 +37,7 @@ async def on_ready():
     if not getattr(bot, "_dashboard_loaded", False):
         bot._dashboard_loaded = True
         await bot.load_extension("dashboard")
-        for _ext in ("streams", "proclubs", "watchplayer", "leaguerules"):
+        for _ext in ("streams", "proclubs", "watchplayer", "leaguerules", "announcements"):
             if _ext not in bot.extensions:
                 try:
                     await bot.load_extension(_ext)
@@ -118,21 +118,6 @@ async def post_rules(ctx):
     await channel.send(embed=embed)
     await ctx.send("✅ Rules posted in #rules!")
 
-# 3. POST AN ANNOUNCEMENT
-@bot.command()
-@commands.has_permissions(administrator=True)
-async def announce(ctx, *, message: str):
-    channel = discord.utils.get(ctx.guild.text_channels, name="announcements")
-    if not channel:
-        return await ctx.send("❌ Could not find `#announcements`. Run `!setup_club` first.")
-
-    embed = discord.Embed(
-        title="Club Announcement",
-        description=message,
-        color=0xD4AF37
-    )
-    await channel.send(content="@everyone", embed=embed)
-    await ctx.send("✅ Announcement posted in #announcements!")
 
 # 4. POST WEEKLY SCHEDULE
 @bot.command()

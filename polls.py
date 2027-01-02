@@ -1,10 +1,10 @@
 import asyncio
 import json
 import time
-from datetime import datetime, timezone
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import discord
 from discord import app_commands
@@ -16,12 +16,77 @@ CHARCOAL = 0x2B2D31
 DEFAULT_STICKY_THRESHOLD = 6
 STICKY_COOLDOWN_SECONDS = 30
 
+MAIN_CHANNEL_KEYWORDS = ("club-chat", "main-chat", "general")
 
-def _is_admin(user: discord.abc.User) -> bool:
-    if not isinstance(user, discord.Member):
+
+def _is_admin(user: discord.abc.User, guild: Optional[discord.Guild] = None) -> bool:
+    member: Optional[discord.Member] = None
+    if isinstance(user, discord.Member):
+        member = user
+    elif guild is not None:
+        member = guild.get_member(user.id)
+    if not member:
         return False
-    perms = user.guild_permissions
+    perms = member.guild_permissions
     return perms.administrator or perms.manage_guild
+
+
+def _find_main_channel(guild: Optional[discord.Guild]) -> Optional[discord.TextChannel]:
+    if not guild:
+        return None
+    for kw in MAIN_CHANNEL_KEYWORDS:
+        for ch in guild.text_channels:
+            if kw in ch.name.lower():
+                perms = ch.permissions_for(guild.me)
+                if perms.send_messages and perms.embed_links:
+                    return ch
+    return None
+
+
+def _find_default_dm_role(guild: Optional[discord.Guild]) -> Optional[discord.Role]:
+    if not guild:
+        return None
+    exact_names = ("comp", "comp player", "comp players", "competitive")
+    for target in exact_names:
+        for role in guild.roles:
+            if role.name.strip().lower() == target:
+                return role
+    for kw in ("comp player", "competitive", "comp"):
+        for role in guild.roles:
+            rname = role.name.strip().lower()
+            if rname.startswith(kw) or f" {kw}" in rname:
+                return role
+    return None
+
+
+def _collect_dm_targets(guild: Optional[discord.Guild], role_ids: List[str]) -> Tuple[List[discord.Member], List[discord.Role]]:
+    if not guild:
+        return [], []
+    roles: List[discord.Role] = []
+    for rid in role_ids:
+        if str(rid).isdigit():
+            r = guild.get_role(int(rid))
+            if r:
+                roles.append(r)
+
+    seen_ids = set()
+    members: List[discord.Member] = []
+    if roles:
+        for r in roles:
+            if r.is_default():
+                pool = guild.members
+            else:
+                pool = r.members
+            for m in pool:
+                if not m.bot and m.id not in seen_ids:
+                    seen_ids.add(m.id)
+                    members.append(m)
+    else:
+        for m in guild.members:
+            if not m.bot and m.id not in seen_ids:
+                seen_ids.add(m.id)
+                members.append(m)
+    return members, roles
 
 
 def _sleek_bar(count: int, total: int, width: int = 14) -> str:
@@ -161,6 +226,27 @@ def build_voters_embed(poll: dict, guild: Optional[discord.Guild] = None) -> dis
     return embed
 
 
+def _draft_summary_header(draft: dict, guild: Optional[discord.Guild], channel_id: int) -> str:
+    delivery = draft.get("delivery", "main_and_dm")
+    ch = guild.get_channel(channel_id) if guild else None
+    ch_label = ch.mention if ch else "**Main Chat**"
+
+    members, roles = _collect_dm_targets(guild, draft.get("dm_role_ids", []))
+    role_label = ", ".join(r.mention for r in roles) if roles else "**All Server Members**"
+
+    if delivery == "dm_only":
+        mode_line = "• **Delivery:** `Send to DM Only` *(nothing posted in chat)*"
+    else:
+        mode_line = f"• **Delivery:** `Post in Main Chat + Send to DM` ({ch_label})"
+
+    return (
+        "**Private Ballot Draft Preview**\n"
+        f"{mode_line}\n"
+        f"• **DM Recipients:** {role_label} (**{len(members)}** players)\n"
+        "-# Adjust delivery or DM role below, then tap **Publish** when ready:"
+    )
+
+
 class PollDraftModal(discord.ui.Modal, title="New Club Ballot"):
     question_input = discord.ui.TextInput(
         label="Question",
@@ -185,7 +271,7 @@ class PollDraftModal(discord.ui.Modal, title="New Club Ballot"):
     )
     sticky_input = discord.ui.TextInput(
         label="Sticky Repost (messages, 0 = off)",
-        placeholder="6 (silently moves ballot to bottom every 6 chat messages)",
+        placeholder="6 (silently moves main-chat ballot to bottom every 6 messages)",
         style=discord.TextStyle.short,
         required=False,
         max_length=3,
@@ -195,12 +281,17 @@ class PollDraftModal(discord.ui.Modal, title="New Club Ballot"):
         self,
         cog: "PollsCog",
         channel_id: int,
+        initial_delivery: str = "main_and_dm",
+        initial_role_ids: Optional[List[str]] = None,
         existing_draft: Optional[dict] = None,
     ):
         super().__init__()
         self.cog = cog
         self.channel_id = channel_id
+        self.initial_delivery = initial_delivery
+        self.initial_role_ids = initial_role_ids or []
         self.existing_draft = existing_draft
+
         if existing_draft:
             self.title = "Edit Ballot Draft"
             self.question_input.default = existing_draft.get("question", "")
@@ -209,7 +300,7 @@ class PollDraftModal(discord.ui.Modal, title="New Club Ballot"):
             thresh = existing_draft.get("sticky_threshold", DEFAULT_STICKY_THRESHOLD)
             self.sticky_input.default = str(thresh if existing_draft.get("sticky", True) else 0)
         else:
-            self.sticky_input.default = str(DEFAULT_STICKY_THRESHOLD)
+            self.sticky_input.default = "0" if initial_delivery == "dm_only" else str(DEFAULT_STICKY_THRESHOLD)
 
     async def on_submit(self, interaction: discord.Interaction):
         question = " ".join(self.question_input.value.split()).strip()
@@ -224,13 +315,26 @@ class PollDraftModal(discord.ui.Modal, title="New Club Ballot"):
         note = " ".join((self.note_input.value or "").split()).strip()
         raw_thresh = (self.sticky_input.value or "").strip()
         thresh = int(raw_thresh) if raw_thresh.isdigit() else DEFAULT_STICKY_THRESHOLD
-
         sticky_on = thresh > 0
+
+        delivery = (
+            self.existing_draft.get("delivery", self.initial_delivery)
+            if self.existing_draft
+            else self.initial_delivery
+        )
+        role_ids = (
+            list(self.existing_draft.get("dm_role_ids", self.initial_role_ids))
+            if self.existing_draft
+            else list(self.initial_role_ids)
+        )
+
         draft = {
             "question": question,
             "options": raw_opts,
             "note": note,
-            "sticky": sticky_on,
+            "delivery": delivery,
+            "dm_role_ids": role_ids,
+            "sticky": False if delivery == "dm_only" else sticky_on,
             "sticky_threshold": max(1, thresh) if sticky_on else DEFAULT_STICKY_THRESHOLD,
             "multi": bool(self.existing_draft.get("multi", False)) if self.existing_draft else False,
             "closed": False,
@@ -238,11 +342,11 @@ class PollDraftModal(discord.ui.Modal, title="New Club Ballot"):
         }
         view = PollDraftPreviewView(self.cog, self.channel_id, draft)
         embed = build_poll_embed(draft, interaction.guild, is_preview=True)
-        msg = "Private draft preview — review layout and tap **Publish** when ready:"
+        header = _draft_summary_header(draft, interaction.guild, self.channel_id)
         if self.existing_draft:
-            await interaction.response.edit_message(content=msg, embed=embed, view=view)
+            await interaction.response.edit_message(content=header, embed=embed, view=view)
         else:
-            await interaction.response.send_message(content=msg, embed=embed, view=view, ephemeral=True)
+            await interaction.response.send_message(content=header, embed=embed, view=view, ephemeral=True)
 
 
 class PollDraftPreviewView(discord.ui.View):
@@ -255,20 +359,60 @@ class PollDraftPreviewView(discord.ui.View):
 
     def _build_items(self) -> None:
         self.clear_items()
+        delivery = self.draft.get("delivery", "main_and_dm")
+        is_dm_only = delivery == "dm_only"
 
-        btn_pub = discord.ui.Button(label="Publish", style=discord.ButtonStyle.success, row=0)
+        mode_select = discord.ui.Select(
+            placeholder="Choose delivery option…",
+            min_values=1,
+            max_values=1,
+            options=[
+                discord.SelectOption(
+                    label="Post in Main Chat + Send to DM",
+                    value="main_and_dm",
+                    description="Posts ballot in main chat and DMs target players",
+                    default=(delivery == "main_and_dm"),
+                ),
+                discord.SelectOption(
+                    label="Send to DM Only",
+                    value="dm_only",
+                    description="Private DM ballot only — nothing posted in chat",
+                    default=(delivery == "dm_only"),
+                ),
+            ],
+            row=0,
+        )
+        mode_select.callback = self._on_select_delivery
+        self.add_item(mode_select)
+
+        role_select = discord.ui.RoleSelect(
+            placeholder="Change DM recipient role(s) (default: @Comp)…",
+            min_values=1,
+            max_values=5,
+            row=1,
+        )
+        role_select.callback = self._on_select_roles
+        self.add_item(role_select)
+
+        btn_pub = discord.ui.Button(label="Publish", style=discord.ButtonStyle.success, row=2)
         btn_pub.callback = self._on_publish
         self.add_item(btn_pub)
 
-        btn_edit = discord.ui.Button(label="Edit Draft", style=discord.ButtonStyle.secondary, row=0)
+        btn_edit = discord.ui.Button(label="Edit", style=discord.ButtonStyle.secondary, row=2)
         btn_edit.callback = self._on_edit
         self.add_item(btn_edit)
 
-        sticky_on = bool(self.draft.get("sticky", False))
+        btn_cancel = discord.ui.Button(label="Discard", style=discord.ButtonStyle.danger, row=2)
+        btn_cancel.callback = self._on_cancel
+        self.add_item(btn_cancel)
+
+        sticky_on = bool(self.draft.get("sticky", False)) and not is_dm_only
+        sticky_lbl = "Sticky: N/A (DM)" if is_dm_only else f"Sticky: {'ON' if sticky_on else 'OFF'}"
         btn_sticky = discord.ui.Button(
-            label=f"Sticky: {'ON' if sticky_on else 'OFF'}",
+            label=sticky_lbl,
             style=discord.ButtonStyle.secondary,
-            row=0,
+            disabled=is_dm_only,
+            row=3,
         )
         btn_sticky.callback = self._on_toggle_sticky
         self.add_item(btn_sticky)
@@ -277,69 +421,155 @@ class PollDraftPreviewView(discord.ui.View):
         btn_multi = discord.ui.Button(
             label=f"Multi-Choice: {'ON' if multi_on else 'OFF'}",
             style=discord.ButtonStyle.secondary,
-            row=1,
+            row=3,
         )
         btn_multi.callback = self._on_toggle_multi
         self.add_item(btn_multi)
 
-        btn_cancel = discord.ui.Button(label="Discard", style=discord.ButtonStyle.danger, row=1)
-        btn_cancel.callback = self._on_cancel
-        self.add_item(btn_cancel)
+    async def _on_select_delivery(self, interaction: discord.Interaction):
+        chosen = interaction.data["values"][0]
+        self.draft["delivery"] = chosen
+        if chosen == "dm_only":
+            self.draft["sticky"] = False
+        self._build_items()
+        header = _draft_summary_header(self.draft, interaction.guild, self.channel_id)
+        embed = build_poll_embed(self.draft, interaction.guild, is_preview=True)
+        await interaction.response.edit_message(content=header, embed=embed, view=self)
+
+    async def _on_select_roles(self, interaction: discord.Interaction):
+        chosen_ids = [str(v) for v in interaction.data.get("values", [])]
+        self.draft["dm_role_ids"] = chosen_ids
+        self._build_items()
+        header = _draft_summary_header(self.draft, interaction.guild, self.channel_id)
+        embed = build_poll_embed(self.draft, interaction.guild, is_preview=True)
+        await interaction.response.edit_message(content=header, embed=embed, view=self)
 
     async def _on_publish(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
-        channel = interaction.guild.get_channel(self.channel_id) if interaction.guild else None
-        if not isinstance(channel, (discord.TextChannel, discord.Thread)):
-            await interaction.edit_original_response(content="Could not find target channel.", embed=None, view=None)
+        guild = interaction.guild
+        if not guild:
+            await interaction.edit_original_response(content="Ballots must be created inside a server.", embed=None, view=None)
+            return
+
+        delivery = self.draft.get("delivery", "main_and_dm")
+        is_dm_only = delivery == "dm_only"
+
+        channel = guild.get_channel(self.channel_id) if not is_dm_only else None
+        if not is_dm_only and not isinstance(channel, (discord.TextChannel, discord.Thread)):
+            await interaction.edit_original_response(content="Could not find target main chat channel.", embed=None, view=None)
             return
 
         poll_id = uuid.uuid4().hex[:8]
         poll = {
             "id": poll_id,
-            "guild_id": str(interaction.guild_id),
-            "channel_id": str(channel.id),
+            "guild_id": str(guild.id),
+            "channel_id": "" if is_dm_only else str(channel.id),
             "message_id": "",
+            "delivery": delivery,
+            "dm_role_ids": list(self.draft.get("dm_role_ids", [])),
+            "dm_messages": {},
             "creator_id": str(interaction.user.id),
             "created_at": int(time.time()),
             "question": self.draft["question"],
             "options": self.draft["options"],
             "note": self.draft.get("note", ""),
-            "sticky": bool(self.draft.get("sticky", False)),
+            "sticky": False if is_dm_only else bool(self.draft.get("sticky", False)),
             "sticky_threshold": int(self.draft.get("sticky_threshold", DEFAULT_STICKY_THRESHOLD)),
             "multi": bool(self.draft.get("multi", False)),
             "closed": False,
             "votes": {},
         }
         self.cog.data.setdefault("polls", {})[poll_id] = poll
+
         view = PollPublicView(self.cog, poll_id)
-        embed = build_poll_embed(poll, interaction.guild, is_preview=False)
-        sent = await channel.send(embed=embed, view=view)
-        poll["message_id"] = str(sent.id)
-        self.cog.save_data()
+        embed = build_poll_embed(poll, guild, is_preview=False)
         self.cog.bot.add_view(view)
-        self.cog.last_bump[poll_id] = time.time()
-        self.cog.msg_counts[poll_id] = 0
+
+        if not is_dm_only and channel is not None:
+            sent = await channel.send(embed=embed, view=view)
+            poll["message_id"] = str(sent.id)
+            self.cog.last_bump[poll_id] = time.time()
+            self.cog.msg_counts[poll_id] = 0
+
+        self.cog.save_data()
+
+        # Deliver DMs to target players
+        if not guild.chunked:
+            try:
+                await guild.chunk(cache=True)
+            except Exception:
+                pass
+
+        targets, roles = _collect_dm_targets(guild, poll["dm_role_ids"])
+        role_txt = ", ".join(r.mention for r in roles) if roles else "server members"
 
         await interaction.edit_original_response(
-            content=f"Published ballot `{poll_id}` in {channel.mention}.",
+            content=f"Sending DMs to **{len(targets)}** players ({role_txt})…",
+            embed=None,
+            view=None,
+        )
+
+        dm_intro = (
+            f"**{guild.name} — Official Club Ballot**\n"
+            f"-# Cast your confidential vote directly below:"
+        )
+        sent_dm = 0
+        failed_names: List[str] = []
+
+        for member in targets:
+            try:
+                dm_msg = await member.send(content=dm_intro, embed=embed, view=view)
+                poll["dm_messages"][str(member.id)] = {
+                    "channel_id": str(dm_msg.channel.id),
+                    "message_id": str(dm_msg.id),
+                }
+                sent_dm += 1
+            except (discord.Forbidden, discord.HTTPException):
+                failed_names.append(member.display_name)
+            await asyncio.sleep(0.25)
+
+        self.cog.save_data()
+
+        summary_lines = []
+        if is_dm_only:
+            summary_lines.append(f"**DM-Only Ballot Published** (`{poll_id}`)")
+        else:
+            summary_lines.append(f"**Ballot Published in {channel.mention} + Sent via DM** (`{poll_id}`)")
+
+        summary_lines.append(f"• **DMs Delivered:** `{sent_dm}/{len(targets)}` ({role_txt})")
+        if failed_names:
+            preview_failed = ", ".join(failed_names[:12])
+            extra = f" (+{len(failed_names) - 12} more)" if len(failed_names) > 12 else ""
+            summary_lines.append(f"• **DMs Closed/Blocked:** {preview_failed}{extra}")
+        summary_lines.append("-# Use `/poll manage` anytime to audit voters, edit options, or close voting.")
+
+        await interaction.edit_original_response(
+            content="\n".join(summary_lines),
             embed=None,
             view=None,
         )
 
     async def _on_edit(self, interaction: discord.Interaction):
-        await interaction.response.send_modal(PollDraftModal(self.cog, self.channel_id, existing_draft=self.draft))
+        await interaction.response.send_modal(
+            PollDraftModal(self.cog, self.channel_id, existing_draft=self.draft)
+        )
 
     async def _on_toggle_sticky(self, interaction: discord.Interaction):
-        self.draft["sticky"] = not self.draft.get("sticky", False)
+        if self.draft.get("delivery") == "dm_only":
+            self.draft["sticky"] = False
+        else:
+            self.draft["sticky"] = not self.draft.get("sticky", False)
         self._build_items()
+        header = _draft_summary_header(self.draft, interaction.guild, self.channel_id)
         embed = build_poll_embed(self.draft, interaction.guild, is_preview=True)
-        await interaction.response.edit_message(embed=embed, view=self)
+        await interaction.response.edit_message(content=header, embed=embed, view=self)
 
     async def _on_toggle_multi(self, interaction: discord.Interaction):
         self.draft["multi"] = not self.draft.get("multi", False)
         self._build_items()
+        header = _draft_summary_header(self.draft, interaction.guild, self.channel_id)
         embed = build_poll_embed(self.draft, interaction.guild, is_preview=True)
-        await interaction.response.edit_message(embed=embed, view=self)
+        await interaction.response.edit_message(content=header, embed=embed, view=self)
 
     async def _on_cancel(self, interaction: discord.Interaction):
         await interaction.response.edit_message(content="Ballot draft discarded.", embed=None, view=None)
@@ -398,9 +628,12 @@ class PollEditModal(discord.ui.Modal, title="Edit Live Ballot"):
         self.poll["question"] = question
         self.poll["options"] = raw_opts
         self.poll["note"] = note
-        self.poll["sticky"] = thresh > 0
-        if thresh > 0:
-            self.poll["sticky_threshold"] = max(1, thresh)
+        if self.poll.get("delivery") == "dm_only":
+            self.poll["sticky"] = False
+        else:
+            self.poll["sticky"] = thresh > 0
+            if thresh > 0:
+                self.poll["sticky_threshold"] = max(1, thresh)
 
         new_len = len(raw_opts)
         cleaned_votes: Dict[str, List[int]] = {}
@@ -427,7 +660,8 @@ class PollStaffPanelView(discord.ui.View):
         if not poll:
             return
         closed = bool(poll.get("closed", False))
-        sticky = bool(poll.get("sticky", False))
+        is_dm_only = poll.get("delivery") == "dm_only"
+        sticky = bool(poll.get("sticky", False)) and not is_dm_only
 
         btn_voters = discord.ui.Button(label="View Voters", style=discord.ButtonStyle.secondary, row=0)
         btn_voters.callback = self._on_voters
@@ -437,9 +671,11 @@ class PollStaffPanelView(discord.ui.View):
         btn_edit.callback = self._on_edit
         self.add_item(btn_edit)
 
+        sticky_lbl = "Sticky: N/A (DM)" if is_dm_only else f"Sticky: {'ON' if sticky else 'OFF'}"
         btn_sticky = discord.ui.Button(
-            label=f"Sticky: {'ON' if sticky else 'OFF'}",
+            label=sticky_lbl,
             style=discord.ButtonStyle.secondary,
+            disabled=is_dm_only,
             row=1,
         )
         btn_sticky.callback = self._on_sticky
@@ -472,8 +708,9 @@ class PollStaffPanelView(discord.ui.View):
             new_view = PollPublicView(self.cog, self.poll_id)
             self.cog.bot.add_view(new_view)
             await self.cog.refresh_poll_message(self.poll_id, new_view)
+            asyncio.create_task(self.cog.refresh_dm_messages(self.poll_id, new_view))
             self._build_items()
-            await modal_inter.response.edit_message(content="Ballot updated live.", embed=None, view=self)
+            await modal_inter.response.edit_message(content="Ballot updated live (syncing DMs in background).", embed=None, view=self)
 
         await interaction.response.send_modal(PollEditModal(poll, _after_edit))
 
@@ -481,6 +718,9 @@ class PollStaffPanelView(discord.ui.View):
         poll = self.cog.data.get("polls", {}).get(self.poll_id)
         if not poll:
             await interaction.response.send_message("Ballot not found.", ephemeral=True)
+            return
+        if poll.get("delivery") == "dm_only":
+            await interaction.response.send_message("Sticky mode only applies to main-chat ballots.", ephemeral=True)
             return
         poll["sticky"] = not poll.get("sticky", False)
         self.cog.save_data()
@@ -501,8 +741,9 @@ class PollStaffPanelView(discord.ui.View):
         new_view = PollPublicView(self.cog, self.poll_id)
         self.cog.bot.add_view(new_view)
         await self.cog.refresh_poll_message(self.poll_id, new_view)
+        asyncio.create_task(self.cog.refresh_dm_messages(self.poll_id, new_view))
         self._build_items()
-        status_txt = "Ballot closed and locked." if poll["closed"] else "Ballot reopened."
+        status_txt = "Ballot closed and locked (syncing DMs in background)." if poll["closed"] else "Ballot reopened (syncing DMs in background)."
         await interaction.response.edit_message(content=status_txt, embed=None, view=self)
 
 
@@ -512,6 +753,14 @@ class PollPublicView(discord.ui.View):
         self.cog = cog
         self.poll_id = poll_id
         self._build_items()
+
+    def _resolve_guild(self, interaction: discord.Interaction, poll: dict) -> Optional[discord.Guild]:
+        if interaction.guild:
+            return interaction.guild
+        gid = poll.get("guild_id")
+        if gid and str(gid).isdigit():
+            return self.cog.bot.get_guild(int(gid))
+        return None
 
     def _build_items(self) -> None:
         self.clear_items()
@@ -552,6 +801,7 @@ class PollPublicView(discord.ui.View):
             sel.callback = self._on_select_vote
             self.add_item(sel)
             staff_row = 1
+
         btn_staff = discord.ui.Button(
             label="Management",
             style=discord.ButtonStyle.secondary,
@@ -567,8 +817,14 @@ class PollPublicView(discord.ui.View):
             if not poll:
                 await interaction.response.send_message("This ballot is no longer active.", ephemeral=True)
                 return
+            guild = self._resolve_guild(interaction, poll)
             if poll.get("closed"):
-                await interaction.response.send_message("This ballot is closed.", ephemeral=True)
+                closed_view = PollPublicView(self.cog, self.poll_id)
+                await interaction.response.edit_message(
+                    embed=build_poll_embed(poll, guild, is_preview=False),
+                    view=closed_view,
+                )
+                await interaction.followup.send("This ballot is closed.", ephemeral=True)
                 return
 
             uid = str(interaction.user.id)
@@ -597,8 +853,13 @@ class PollPublicView(discord.ui.View):
                 votes.pop(uid, None)
 
             self.cog.save_data()
-            embed = build_poll_embed(poll, interaction.guild, is_preview=False)
+            embed = build_poll_embed(poll, guild, is_preview=False)
             await interaction.response.edit_message(embed=embed, view=self)
+
+            # If voted from DM, immediately sync the Main Chat card too
+            if interaction.guild is None and poll.get("message_id"):
+                asyncio.create_task(self.cog.refresh_poll_message(self.poll_id))
+
             await interaction.followup.send(
                 f"{action_txt}\n*Your response is private and never shown publicly.*",
                 ephemeral=True,
@@ -610,8 +871,14 @@ class PollPublicView(discord.ui.View):
         if not poll:
             await interaction.response.send_message("This ballot is no longer active.", ephemeral=True)
             return
+        guild = self._resolve_guild(interaction, poll)
         if poll.get("closed"):
-            await interaction.response.send_message("This ballot is closed.", ephemeral=True)
+            closed_view = PollPublicView(self.cog, self.poll_id)
+            await interaction.response.edit_message(
+                embed=build_poll_embed(poll, guild, is_preview=False),
+                view=closed_view,
+            )
+            await interaction.followup.send("This ballot is closed.", ephemeral=True)
             return
 
         uid = str(interaction.user.id)
@@ -619,21 +886,27 @@ class PollPublicView(discord.ui.View):
         poll.setdefault("votes", {})[uid] = chosen
         self.cog.save_data()
         picked_txt = ", ".join(f"**{i + 1:02d} · {poll['options'][i]}**" for i in chosen if 0 <= i < len(poll["options"]))
-        embed = build_poll_embed(poll, interaction.guild, is_preview=False)
+        embed = build_poll_embed(poll, guild, is_preview=False)
         await interaction.response.edit_message(embed=embed, view=self)
+
+        if interaction.guild is None and poll.get("message_id"):
+            asyncio.create_task(self.cog.refresh_poll_message(self.poll_id))
+
         await interaction.followup.send(
             f"Vote recorded: {picked_txt}\n*Your response is private and never shown publicly.*",
             ephemeral=True,
         )
 
     async def _on_staff(self, interaction: discord.Interaction):
-        if not _is_admin(interaction.user):
+        poll = self.cog.data.get("polls", {}).get(self.poll_id)
+        guild = self._resolve_guild(interaction, poll or {})
+        if not _is_admin(interaction.user, guild):
             await interaction.response.send_message(
                 "This menu is restricted to Club Management. Your vote remains confidential.",
                 ephemeral=True,
             )
             return
-        panel = PollStaffPanelView(self.cog, self.poll_id, interaction.guild)
+        panel = PollStaffPanelView(self.cog, self.poll_id, guild)
         await interaction.response.send_message(
             content="**Management Controls** — private to you:",
             view=panel,
@@ -710,7 +983,7 @@ class PollSandboxPreviewView(discord.ui.View):
         self.guild = guild
         self.poll = {
             "question": "Preferred Matchday Warmup Time?",
-            "note": "Confidential club ballot — select your preferred start window.",
+            "note": "Confidential club ballot — supports Main Chat + DM or DM Only.",
             "options": ["7:30 PM EST (30m warmup)", "7:45 PM EST (15m warmup)", "8:00 PM EST (Kickoff only)"],
             "sticky": True,
             "sticky_threshold": DEFAULT_STICKY_THRESHOLD,
@@ -797,7 +1070,7 @@ class PollsCog(commands.Cog):
 
     async def refresh_poll_message(self, poll_id: str, view: Optional[discord.ui.View] = None) -> None:
         poll = self.data.get("polls", {}).get(poll_id)
-        if not poll or not poll.get("message_id"):
+        if not poll or not poll.get("message_id") or not poll.get("channel_id"):
             return
         guild = self.bot.get_guild(int(poll["guild_id"]))
         if not guild:
@@ -812,6 +1085,27 @@ class PollsCog(commands.Cog):
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             pass
 
+    async def refresh_dm_messages(self, poll_id: str, view: Optional[discord.ui.View] = None) -> None:
+        poll = self.data.get("polls", {}).get(poll_id)
+        if not poll:
+            return
+        dm_map: Dict[str, Dict[str, str]] = poll.get("dm_messages", {})
+        if not dm_map:
+            return
+        guild = self.bot.get_guild(int(poll["guild_id"])) if poll.get("guild_id") else None
+        embed = build_poll_embed(poll, guild, is_preview=False)
+        target_view = view or PollPublicView(self, poll_id)
+
+        for uid_str, ref in list(dm_map.items()):
+            try:
+                user = self.bot.get_user(int(uid_str)) or await self.bot.fetch_user(int(uid_str))
+                dm_ch = user.dm_channel or await user.create_dm()
+                msg = await dm_ch.fetch_message(int(ref["message_id"]))
+                await msg.edit(embed=embed, view=target_view)
+            except Exception:
+                pass
+            await asyncio.sleep(0.3)
+
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
         if message.author.bot or not message.guild:
@@ -821,7 +1115,11 @@ class PollsCog(commands.Cog):
         active_sticky_ids = [
             pid
             for pid, p in self.data.get("polls", {}).items()
-            if p.get("channel_id") == cid and p.get("sticky") and not p.get("closed")
+            if p.get("channel_id") == cid
+            and p.get("message_id")
+            and p.get("delivery") != "dm_only"
+            and p.get("sticky")
+            and not p.get("closed")
         ]
         if not active_sticky_ids:
             return
@@ -862,6 +1160,28 @@ class PollsCog(commands.Cog):
                 except (discord.Forbidden, discord.HTTPException):
                     pass
 
+    async def _poll_autocomplete(
+        self, interaction: discord.Interaction, current: str
+    ) -> List[app_commands.Choice[str]]:
+        gid = str(interaction.guild_id or "")
+        q = current.lower().strip()
+        polls = [
+            p
+            for p in self.data.get("polls", {}).values()
+            if p.get("guild_id") == gid
+        ]
+        polls.sort(key=lambda x: int(x.get("created_at", 0)), reverse=True)
+        choices: List[app_commands.Choice[str]] = []
+        for p in polls:
+            pid = p.get("id", "")
+            status = "CLOSED" if p.get("closed") else "OPEN"
+            mode_tag = "DM" if p.get("delivery") == "dm_only" else "MAIN+DM"
+            v_cnt = len(p.get("votes", {}))
+            label = f"[{status} · {mode_tag}] {p.get('question', 'Ballot')[:55]} ({v_cnt} votes)"
+            if not q or q in label.lower() or q in pid.lower():
+                choices.append(app_commands.Choice(name=label[:100], value=pid))
+        return choices[:25]
+
     @poll_group.command(name="preview", description="Preview the confidential club ballot privately")
     async def poll_preview(self, interaction: discord.Interaction):
         view = PollSandboxPreviewView(interaction.guild, interaction.user)
@@ -872,18 +1192,64 @@ class PollsCog(commands.Cog):
             ephemeral=True,
         )
 
-    @poll_group.command(name="create", description="Create a new confidential club ballot (with private preview)")
-    @app_commands.describe(channel="Optional channel to post in (defaults to current channel)")
+    @poll_group.command(name="create", description="Create a ballot (Post in Main Chat + DM, or Send to DM Only)")
+    @app_commands.describe(
+        delivery="Choose whether to post in Main Chat + DM or send to DM only",
+        dm_role="Optional role to receive DMs (defaults to @Comp)",
+        channel="Optional main chat channel override (defaults to #club-chat)",
+    )
+    @app_commands.choices(
+        delivery=[
+            app_commands.Choice(name="Post in Main Chat + Send to DM", value="main_and_dm"),
+            app_commands.Choice(name="Send to DM Only", value="dm_only"),
+        ]
+    )
     async def poll_create(
         self,
         interaction: discord.Interaction,
+        delivery: Optional[app_commands.Choice[str]] = None,
+        dm_role: Optional[discord.Role] = None,
         channel: Optional[discord.TextChannel] = None,
     ):
-        if not _is_admin(interaction.user):
+        if not _is_admin(interaction.user, interaction.guild):
             await interaction.response.send_message("Only Club Management can create ballots.", ephemeral=True)
             return
-        target_id = channel.id if channel else interaction.channel_id
-        await interaction.response.send_modal(PollDraftModal(self, target_id))
+
+        main_ch = channel or _find_main_channel(interaction.guild)
+        target_id = main_ch.id if main_ch else interaction.channel_id
+        chosen_delivery = delivery.value if delivery else "main_and_dm"
+
+        default_role = dm_role or _find_default_dm_role(interaction.guild)
+        role_ids = [str(default_role.id)] if default_role else []
+
+        await interaction.response.send_modal(
+            PollDraftModal(
+                self,
+                target_id,
+                initial_delivery=chosen_delivery,
+                initial_role_ids=role_ids,
+            )
+        )
+
+    @poll_group.command(name="manage", description="View voters, edit, or close any active or DM-only ballot")
+    @app_commands.describe(ballot="Select a ballot to audit or manage")
+    @app_commands.autocomplete(ballot=_poll_autocomplete)
+    async def poll_manage(self, interaction: discord.Interaction, ballot: str):
+        if not _is_admin(interaction.user, interaction.guild):
+            await interaction.response.send_message("Only Club Management can manage ballots.", ephemeral=True)
+            return
+        poll = self.data.get("polls", {}).get(ballot.strip())
+        if not poll:
+            await interaction.response.send_message("Ballot not found.", ephemeral=True)
+            return
+        embed = build_poll_embed(poll, interaction.guild, is_preview=False)
+        panel = PollStaffPanelView(self, poll["id"], interaction.guild)
+        await interaction.response.send_message(
+            content=f"**Management Controls** — Ballot `{poll['id']}`:",
+            embed=embed,
+            view=panel,
+            ephemeral=True,
+        )
 
 
 async def setup(bot: commands.Bot):

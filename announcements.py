@@ -165,6 +165,44 @@ def _compute_warmup_display(warmup_str: str, matches: List[Dict[str, Any]]) -> s
     return f"**{cleaned}**"
 
 
+LEAGUE_DISPLAY_NAMES = {
+    "pca": ("PCA LEAGUE", "PCA"),
+    "napc": ("NAPC SUNDAY CIRCUIT", "NAPC"),
+    "nacl": ("NACL PRO LEAGUE", "NACL PRO"),
+    "nacl pro": ("NACL PRO LEAGUE", "NACL PRO"),
+    "nacl-cas": ("NACL CASUAL LEAGUE", "NACL CASUAL"),
+    "nacl cas": ("NACL CASUAL LEAGUE", "NACL CASUAL"),
+    "dpl": ("DPL LEAGUE", "DPL"),
+    "nal": ("NAL LEAGUE", "NAL"),
+}
+
+
+def _format_headline(league_name: str, event_type: str, prize: str) -> str:
+    clean = (league_name or "Matchday").strip()
+    key = clean.lower()
+    if key in LEAGUE_DISPLAY_NAMES:
+        full_title, short_title = LEAGUE_DISPLAY_NAMES[key]
+    else:
+        up = clean.upper()
+        short_title = up
+        if any(w in key for w in ("league", "circuit", "cup", "open", "west")):
+            full_title = up
+        else:
+            full_title = f"{up} LEAGUE"
+
+    prize_clean = (prize or "").strip()
+    prize_suffix = ""
+    if prize_clean:
+        p_up = prize_clean.upper()
+        prize_suffix = f" — {p_up}" if "PRIZE" in p_up else f" — {p_up} PRIZE"
+
+    if event_type == "final":
+        return f"👑 {short_title} FINAL{prize_suffix}"
+    if event_type == "playoffs":
+        return f"🏆 {short_title} PLAYOFFS{prize_suffix}"
+    return f"🏆 {full_title}{prize_suffix}"
+
+
 def build_announcement_embed(
     draft: Dict[str, Any],
     guild: Optional[discord.Guild] = None,
@@ -188,18 +226,16 @@ def build_announcement_embed(
     day_short = DAY_ABBR.get(day_name, day_name[:3].upper())
     date_tag = f"{day_short}, {date_label}" if date_label else day_name.upper()
 
-    if event_type == "final":
-        headline = f"🏆 {league_name.upper()} FINAL"
-    elif event_type == "playoffs":
-        headline = f"🏆 {league_name.upper()} PLAYOFFS"
-    else:
-        headline = f"⚔️ {league_name.upper()} MATCHDAY"
+    headline = _format_headline(league_name, event_type, prize)
 
+    real_match_cnt = sum(
+        1 for m in matches if (m.get("home_away") or "").strip().lower() != "ff"
+    )
     meta_bits = [date_tag]
     if standing:
-        meta_bits.append(f"Rank {standing}")
-    if prize:
-        meta_bits.append(f"💰 {prize}")
+        meta_bits.append(f"Standing {standing}")
+    if real_match_cnt:
+        meta_bits.append(f"{real_match_cnt} Match" if real_match_cnt == 1 else f"{real_match_cnt} Matches")
 
     lines: List[str] = [
         f"## {headline}",
@@ -308,9 +344,9 @@ def build_announcement_embed(
     embed = discord.Embed(description=desc, color=ROYAL_GOLD)
     icon_url = guild.icon.url if (guild and guild.icon) else None
     author_lbl = (
-        f"NEXUS ROYALS FC  •  {league_name.upper()} (PREVIEW)"
+        "NEXUS ROYALS FC  •  OFFICIAL MATCHDAY (PREVIEW)"
         if is_preview
-        else f"NEXUS ROYALS FC  •  {league_name.upper()}"
+        else "NEXUS ROYALS FC  •  OFFICIAL MATCHDAY"
     )
     embed.set_author(name=author_lbl, icon_url=icon_url)
     embed.set_footer(

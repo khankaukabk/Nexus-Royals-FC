@@ -18,7 +18,7 @@ SCHEDULE_DATA_FILE = Path("schedule_data.json")
 LEAGUE_RULES_FILE = Path("league_rules.json")
 
 DEFAULT_SCHEDULE_CHANNEL_ID = 1546299359287836762      # 🗓️│match-schedule
-DEFAULT_AVAILABILITY_CHANNEL_ID = 1542646321817587852  # 📋│weekly-availability
+DEFAULT_AVAILABILITY_CHANNEL_ID = 1542646321817587852  # ⏱️│weekly-availability
 
 DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 DAY_ABBR = {
@@ -57,7 +57,16 @@ LEAGUE_BOARDS: List[Dict[str, Any]] = [
         "code": "NACL-CAS",
         "title": "NACL CASUAL LEAGUE",
         "tokens": ("cas", "casual"),
-        "phrases": ("nacl-cas", "nacl cas", "nacl casual", "casual league", "entry league", "champions cup", "ggg cup", "super cup"),
+        "phrases": (
+            "nacl-cas",
+            "nacl cas",
+            "nacl casual",
+            "casual league",
+            "entry league",
+            "champions cup",
+            "ggg cup",
+            "super cup",
+        ),
         "rules_code": "NACL-CAS",
     },
     {
@@ -77,6 +86,31 @@ LEAGUE_BOARDS: List[Dict[str, Any]] = [
     },
 ]
 
+BUILDER_LEAGUES: List[Tuple[str, str]] = [
+    ("PCA", "PCA League"),
+    ("NAPC", "NAPC Sunday Circuit"),
+    ("DPL", "DPL League"),
+    ("NACL Pro", "NACL Pro League"),
+    ("NACL-CAS", "NACL Casual League"),
+    ("NAL", "North American League"),
+]
+
+BUILDER_TIME_SLOTS: List[str] = [
+    "6:30 PM", "7:00 PM", "7:30 PM", "7:45 PM",
+    "8:00 PM", "8:15 PM", "8:30 PM", "8:45 PM",
+    "9:00 PM", "9:15 PM", "9:30 PM", "9:45 PM",
+    "10:00 PM", "10:15 PM", "10:30 PM", "10:45 PM",
+    "11:00 PM", "11:15 PM", "11:30 PM",
+]
+
+
+async def _send_silent(channel: discord.abc.Messageable, **kwargs) -> discord.Message:
+    kwargs.setdefault("allowed_mentions", discord.AllowedMentions.none())
+    try:
+        return await channel.send(silent=True, **kwargs)
+    except TypeError:
+        return await channel.send(**kwargs)
+
 
 def _tokenize(text: str) -> set:
     return {t for t in re.split(r"[^a-z0-9]+", (text or "").lower()) if t}
@@ -88,6 +122,8 @@ def _match_league_code(league_label: str) -> Optional[str]:
         return None
     toks = _tokenize(raw)
     for b in LEAGUE_BOARDS:
+        if any(ex in toks for ex in b.get("exclude_tokens", ())):
+            continue
         if any(tok in toks for tok in b["tokens"]):
             return b["code"]
         if any(ph in raw for ph in b["phrases"]):
@@ -101,7 +137,6 @@ def _get_board_def(code: str) -> Optional[Dict[str, Any]]:
 
 
 def _parse_est_timestamp(date_str: str, time_str: str) -> Optional[int]:
-    """Parse YYYY-MM-DD + '9:00 PM' (or '21:00') in America/New_York to Unix timestamp."""
     d_clean = date_str.strip()
     t_clean = re.sub(r"\s*(EST|EDT|ET)\s*$", "", time_str.strip(), flags=re.IGNORECASE).strip().upper()
     t_clean = re.sub(r"(AM|PM)$", r" \1", t_clean).strip()
@@ -138,6 +173,7 @@ def _default_guild_schedule() -> dict:
         "availability_channel_id": DEFAULT_AVAILABILITY_CHANNEL_ID,
         "last_message_id": None,
         "league_cards": {},
+        "saved_opponents": [],
         "week_label": "DEC 28 – JAN 3",
         "status_note": "Full weekend schedule locked",
         "offday_note": "Division grind on off days — stay active!",
@@ -221,8 +257,37 @@ def _default_guild_schedule() -> dict:
     }
 
 
+def _collect_saved_opponents(cfg: dict) -> List[str]:
+    seen_lower = set()
+    teams: List[str] = []
+
+    def _add(name: str) -> None:
+        clean = (name or "").strip()
+        if not clean or clean.lower() in ("tbd", "forfeit (ff)", "forfeit", "ff"):
+            return
+        low = clean.lower()
+        if low not in seen_lower:
+            seen_lower.add(low)
+            teams.append(clean)
+
+    for t in cfg.get("saved_opponents") or []:
+        _add(t)
+    for d in (cfg.get("days") or {}).values():
+        for m in (d or {}).get("matches") or []:
+            if (m.get("home_away") or "").lower() != "ff":
+                _add(m.get("opponent", ""))
+    for snap in cfg.get("history") or []:
+        for d in (snap.get("days") or {}).values():
+            for m in (d or {}).get("matches") or []:
+                if (m.get("home_away") or "").lower() != "ff":
+                    _add(m.get("opponent", ""))
+
+    teams.sort(key=lambda s: s.lower())
+    cfg["saved_opponents"] = teams
+    return teams
+
+
 def _extract_league_days(snap_or_cfg: dict, code: str) -> List[Tuple[str, dict, List[dict]]]:
-    """Return [(day_name, day_dict, filtered_matches), ...] belonging to `code`."""
     target = code.upper()
     days_map: Dict[str, dict] = snap_or_cfg.get("days") or {}
     results: List[Tuple[str, dict, List[dict]]] = []
@@ -250,7 +315,6 @@ def _extract_league_days(snap_or_cfg: dict, code: str) -> List[Tuple[str, dict, 
 
 
 def build_schedule_history_view(cfg: dict) -> Optional[discord.ui.View]:
-    """Attach a persistent Past Weeks History dropdown to the master schedule when archived weeks exist."""
     history = cfg.get("history") or []
     if not history:
         return None
@@ -286,7 +350,6 @@ def build_schedule_history_view(cfg: dict) -> Optional[discord.ui.View]:
 
 
 def build_league_history_view(cfg: dict, code: str) -> Optional[discord.ui.View]:
-    """Attach a per-league Past Weeks History dropdown filtered only to weeks where `code` had fixtures."""
     history = cfg.get("history") or []
     code_up = code.upper()
     options: List[discord.SelectOption] = []
@@ -331,57 +394,6 @@ def build_league_history_view(cfg: dict, code: str) -> Optional[discord.ui.View]
         )
     )
     return view
-
-
-
-
-BUILDER_LEAGUES: List[Tuple[str, str]] = [
-    ("PCA", "PCA League"),
-    ("NAPC", "NAPC Sunday Circuit"),
-    ("DPL", "DPL League"),
-    ("NACL Pro", "NACL Pro League"),
-    ("NACL-CAS", "NACL Casual League"),
-    ("NAL", "North American League"),
-]
-
-BUILDER_TIME_SLOTS: List[str] = [
-    "6:30 PM", "7:00 PM", "7:30 PM", "7:45 PM",
-    "8:00 PM", "8:15 PM", "8:30 PM", "8:45 PM",
-    "9:00 PM", "9:15 PM", "9:30 PM", "9:45 PM",
-    "10:00 PM", "10:15 PM", "10:30 PM", "10:45 PM",
-    "11:00 PM", "11:15 PM", "11:30 PM",
-]
-
-
-def _collect_saved_opponents(cfg: dict) -> List[str]:
-    """Gather unique opponent names from saved list, current week, and archived history."""
-    seen_lower = set()
-    teams: List[str] = []
-
-    def _add(name: str) -> None:
-        clean = (name or "").strip()
-        if not clean or clean.lower() in ("tbd", "forfeit (ff)", "forfeit", "ff"):
-            return
-        low = clean.lower()
-        if low not in seen_lower:
-            seen_lower.add(low)
-            teams.append(clean)
-
-    for t in cfg.get("saved_opponents") or []:
-        _add(t)
-    for d in (cfg.get("days") or {}).values():
-        for m in (d or {}).get("matches") or []:
-            if (m.get("home_away") or "").lower() != "ff":
-                _add(m.get("opponent", ""))
-    for snap in cfg.get("history") or []:
-        for d in (snap.get("days") or {}).values():
-            for m in (d or {}).get("matches") or []:
-                if (m.get("home_away") or "").lower() != "ff":
-                    _add(m.get("opponent", ""))
-
-    teams.sort(key=lambda s: s.lower())
-    cfg["saved_opponents"] = teams
-    return teams
 
 
 class MatchBuilderModal(discord.ui.Modal, title="Team Name & Match Note"):
@@ -488,7 +500,7 @@ class RemoveMatchView(discord.ui.View):
         cfg = bv.cog._guild_cfg(interaction.guild)
         pick = int(interaction.data["values"][0])
         if 0 <= pick < len(self.entries):
-            day_name, m_idx, m_obj = self.entries[pick]
+            day_name, m_idx, _ = self.entries[pick]
             day_entry = (cfg.get("days") or {}).get(day_name)
             if day_entry and 0 <= m_idx < len(day_entry.get("matches") or []):
                 removed = day_entry["matches"].pop(m_idx)
@@ -527,7 +539,6 @@ class MatchBuilderView(discord.ui.View):
         self._build_items(cfg)
 
     def _date_choices(self) -> List[Tuple[str, str, str]]:
-        """Return 14 days starting from today in EST: (iso, label, day_name)."""
         base = datetime.now(EST_TZ).replace(hour=12, minute=0, second=0, microsecond=0)
         out: List[Tuple[str, str, str]] = []
         for offset in range(14):
@@ -567,11 +578,9 @@ class MatchBuilderView(discord.ui.View):
                 lines.append(f"• **{m.get('time_label')}** — {m.get('opponent')} *({m.get('home_away')})*{lg_tag}")
 
         if self.notice:
-            lines.extend(["", f"━━━━━━━━━━━━━━
-{self.notice}"])
+            lines.extend(["", "━━━━━━━━━━━━━━", self.notice])
 
-        embed = discord.Embed(description="
-".join(lines), color=ROYAL_GOLD)
+        embed = discord.Embed(description="\n".join(lines), color=ROYAL_GOLD)
         icon_url = self.guild.icon.url if self.guild.icon else None
         embed.set_author(name="NEXUS ROYALS FC  •  SCHEDULE MANAGER", icon_url=icon_url)
         embed.set_footer(text="Pick from dropdowns below, then tap Save & Sync", icon_url=icon_url)
@@ -580,7 +589,6 @@ class MatchBuilderView(discord.ui.View):
     def _build_items(self, cfg: dict) -> None:
         self.clear_items()
 
-        # Row 0: League Select
         lg_opts = [
             discord.SelectOption(
                 label=f"{code} — {title}",
@@ -593,7 +601,6 @@ class MatchBuilderView(discord.ui.View):
         sel_lg.callback = self._on_league
         self.add_item(sel_lg)
 
-        # Row 1: Date Select
         date_opts = [
             discord.SelectOption(
                 label=lbl,
@@ -607,7 +614,6 @@ class MatchBuilderView(discord.ui.View):
         sel_date.callback = self._on_date
         self.add_item(sel_date)
 
-        # Row 2: Kickoff Time Select (EST)
         time_slots = list(BUILDER_TIME_SLOTS)
         if self.time_est not in time_slots:
             time_slots = [self.time_est] + time_slots[:24]
@@ -623,7 +629,6 @@ class MatchBuilderView(discord.ui.View):
         sel_time.callback = self._on_time
         self.add_item(sel_time)
 
-        # Row 3: Opponent Select (Type New + FF + Saved Teams)
         saved_teams = _collect_saved_opponents(cfg)
         opp_opts: List[discord.SelectOption] = [
             discord.SelectOption(
@@ -650,7 +655,6 @@ class MatchBuilderView(discord.ui.View):
         sel_opp.callback = self._on_opponent
         self.add_item(sel_opp)
 
-        # Row 4: Action Buttons
         btn_side = discord.ui.Button(
             label=f"Side: {self.home_away}",
             style=discord.ButtonStyle.primary,
@@ -748,7 +752,6 @@ class MatchBuilderView(discord.ui.View):
         await interaction.response.edit_message(embed=self.build_embed(cfg), view=rview)
 
     async def _sync_live_boards(self, guild: discord.Guild, cfg: dict) -> None:
-        """Edit the live #match-schedule post + all league #...-fixture boards silently in-place."""
         target = guild.get_channel(int(cfg.get("channel_id", DEFAULT_SCHEDULE_CHANNEL_ID)))
         mid = cfg.get("last_message_id")
         if isinstance(target, discord.TextChannel) and mid:
@@ -807,7 +810,6 @@ class MatchBuilderView(discord.ui.View):
 
         saved_opp = self.opponent
         saved_time = time_label
-        # Advance time slot by +30 mins automatically for multi-game matchdays
         if self.time_est in BUILDER_TIME_SLOTS:
             cur_i = BUILDER_TIME_SLOTS.index(self.time_est)
             for cand in BUILDER_TIME_SLOTS[cur_i + 1:]:
@@ -816,7 +818,7 @@ class MatchBuilderView(discord.ui.View):
                     self.time_est = cand
                     break
         self.note = ""
-        self.notice = f"✅ Saved **{day_name} ({date_label}) • {saved_time}** vs **{saved_opp}** ({self.home_away}) and synced live boards! Pick your next match or dismiss."
+        self.notice = f"✅ Saved **{day_name} ({date_label}) • {saved_time}** vs **{saved_opp}** ({self.home_away}) and synced live boards!"
         self._build_items(cfg)
         await interaction.edit_original_response(embed=self.build_embed(cfg), view=self)
 
@@ -851,6 +853,7 @@ class ScheduleCog(commands.Cog):
             self._save_data()
         guilds[gid].setdefault("history", [])
         guilds[gid].setdefault("league_cards", {})
+        guilds[gid].setdefault("saved_opponents", [])
         return guilds[gid]
 
     def _find_active_league(self, cfg: dict, league_name_or_code: str) -> Optional[dict]:
@@ -874,7 +877,6 @@ class ScheduleCog(commands.Cog):
     def _resolve_league_channels(
         self, guild: discord.Guild, cfg: dict, code: str
     ) -> Dict[str, Optional[discord.TextChannel]]:
-        """Locate a league's fixture, rules, and lineup channels automatically."""
         board = _get_board_def(code)
         if not board:
             return {"fixture": None, "rules": None, "lineup": None}
@@ -883,7 +885,6 @@ class ScheduleCog(commands.Cog):
         lg_cards = cfg.setdefault("league_cards", {})
         saved_card = lg_cards.get(code.upper()) or {}
 
-        # Load league_rules.json if present for explicit links
         lrules_chs: Dict[str, Any] = {}
         lrules_cog = self.bot.get_cog("LeagueRulesCog")
         if lrules_cog and hasattr(lrules_cog, "store"):
@@ -929,16 +930,14 @@ class ScheduleCog(commands.Cog):
                     fixture_ch = ch
                     break
 
-        # Look inside the same category (or matching board tokens) for rules & lineup sibling channels
-        candidate_Pool = fixture_ch.category.text_channels if (fixture_ch and fixture_ch.category) else guild.text_channels
-        for ch in candidate_Pool:
+        candidate_pool = fixture_ch.category.text_channels if (fixture_ch and fixture_ch.category) else guild.text_channels
+        for ch in candidate_pool:
             low = ch.name.lower()
             if rules_ch is None and "rules" in low and _matches_board(ch):
                 rules_ch = ch
             if lineup_ch is None and ("lineup" in low or "scoreboard" in low) and _matches_board(ch):
                 lineup_ch = ch
 
-        # Backfill missing channel IDs into LeagueRulesCog so /announce matchday picks them up automatically
         if lrules_cog and hasattr(lrules_cog, "store"):
             lg_entry = (lrules_cog.store.get("leagues") or {}).get(board["rules_code"])
             if isinstance(lg_entry, dict):
@@ -963,7 +962,6 @@ class ScheduleCog(commands.Cog):
         return {"fixture": fixture_ch, "rules": rules_ch, "lineup": lineup_ch}
 
     def _archive_current_week(self, cfg: dict) -> bool:
-        """Snapshot current week into cfg['history'] (newest first, max 25). Returns True if archived."""
         days = cfg.get("days") or {}
         has_content = any(
             (d.get("matches") or (d.get("tbd_text") or "").strip())
@@ -1151,7 +1149,6 @@ class ScheduleCog(commands.Cog):
         guild: Optional[discord.Guild] = None,
         is_archive: bool = False,
     ) -> discord.Embed:
-        """Build a mobile-first Royal Gold single-league fixture card pulled straight from cfg."""
         code_up = code.upper()
         board = _get_board_def(code_up) or {"code": code_up, "title": f"{code_up} LEAGUE"}
         lg_days = _extract_league_days(cfg, code_up)
@@ -1199,7 +1196,7 @@ class ScheduleCog(commands.Cog):
             if chs.get("rules"):
                 nav_bits.append(f"📜 **Rules:** {chs['rules'].mention}")
             if chs.get("lineup"):
-                nav_bits.append(f"👥 **Lineup:** {chs['lineup'].mention}")
+                nav_bits.append(f"🏟️ **Scoreboard:** {chs['lineup'].mention}")
             lines.extend(["", "  •  ".join(nav_bits)])
 
         lines.extend(["", "━━━━━━━━━━━━━━"])
@@ -1208,13 +1205,8 @@ class ScheduleCog(commands.Cog):
             for idx, (day_name, d, ms) in enumerate(lg_days):
                 if idx > 0:
                     lines.extend(["", "━━━━━━━━━━━━━━"])
-                date_Part = f", {d['date_label'].upper()}" if d.get("date_label") else ""
-                # Show specific sub-competition tag if e.g. NACL Pro vs NACL CAS
-                sub_lg = (d.get("league") or "").strip()
-                sub_tag = ""
-                if code_up == "NACL" and sub_lg and sub_lg.upper() not in ("NACL", "NACL PRO", "NACL PRO LEAGUE"):
-                    sub_tag = f"  •  {sub_lg.upper()}"
-                lines.append(f"### 🗓️ {day_name.upper()}{date_Part}{sub_tag}")
+                date_part = f", {d['date_label'].upper()}" if d.get("date_label") else ""
+                lines.append(f"### 🗓️ {day_name.upper()}{date_part}")
 
                 if ms:
                     lines.append(_compute_day_warmup_line(day_name, ms, is_archive=is_archive))
@@ -1296,7 +1288,6 @@ class ScheduleCog(commands.Cog):
     async def sync_all_league_boards(
         self, guild: discord.Guild, cfg: dict, force_new: bool = False
     ) -> List[str]:
-        """Create or in-place update the single live Royal Gold post in every detected #...-fixture channel."""
         synced_notes: List[str] = []
         lg_cards = cfg.setdefault("league_cards", {})
 
@@ -1325,7 +1316,6 @@ class ScheduleCog(commands.Cog):
                 except Exception:
                     msg = None
 
-            # If no saved message ID yet, check recent messages so we adopt an existing bot fixture post instead of duplicating
             if msg is None and not force_new and perms.read_message_history:
                 try:
                     async for recent in fix_ch.history(limit=15):
@@ -1339,14 +1329,11 @@ class ScheduleCog(commands.Cog):
                     msg = None
 
             if msg is None:
-                kwargs: Dict[str, Any] = {
-                    "embed": embed,
-                    "allowed_mentions": discord.AllowedMentions.none(), "silent": True,
-                }
+                kwargs: Dict[str, Any] = {"embed": embed}
                 if view:
                     kwargs["view"] = view
                 try:
-                    msg = await fix_ch.send(**kwargs)
+                    msg = await _send_silent(fix_ch, **kwargs)
                 except Exception as exc:
                     synced_notes.append(f"⚠️ {fix_ch.mention} (`{exc}`)")
                     continue
@@ -1477,10 +1464,10 @@ class ScheduleCog(commands.Cog):
                 msg = None
 
         if msg is None:
-            kwargs: Dict[str, Any] = {"embed": embed, "allowed_mentions": discord.AllowedMentions.none(), "silent": True}
+            kwargs: Dict[str, Any] = {"embed": embed}
             if view:
                 kwargs["view"] = view
-            msg = await target.send(**kwargs)
+            msg = await _send_silent(target, **kwargs)
 
         cfg["channel_id"] = target.id
         cfg["last_message_id"] = msg.id
@@ -1532,8 +1519,8 @@ class ScheduleCog(commands.Cog):
             app_commands.Choice(name="PCA", value="PCA"),
             app_commands.Choice(name="NAPC", value="NAPC"),
             app_commands.Choice(name="DPL", value="DPL"),
-            app_commands.Choice(name="NACL", value="NACL"),
-            app_commands.Choice(name="NACL-CAS", value="NACL-CAS"),
+            app_commands.Choice(name="NACL Pro", value="NACL"),
+            app_commands.Choice(name="NACL Casual", value="NACL-CAS"),
             app_commands.Choice(name="NAL", value="NAL"),
         ]
     )
@@ -1678,10 +1665,10 @@ class ScheduleCog(commands.Cog):
         self._save_data()
         await interaction.response.send_message(f"Saved **`{lname}`** in Active This Week.", ephemeral=True)
 
-    @schedule_group.command(name="add_match", description="Add a scheduled match to a day (auto-converts EST & syncs to that league's board)")
+    @schedule_group.command(name="add_match", description="Add a scheduled match via command flags (or use /schedule add for dropdowns)")
     @app_commands.describe(
         day="Day of the week",
-        league="League name (e.g. PCA, NAPC, DPL, NACL Pro, NACL CAS)",
+        league="League name (e.g. PCA, NAPC, DPL, NACL Pro, NACL-CAS)",
         date_est="Match date in YYYY-MM-DD (e.g. 2027-01-03)",
         time_est="Kickoff time in EST (e.g. 8:00 PM)",
         opponent="Opponent club name",
@@ -1740,6 +1727,7 @@ class ScheduleCog(commands.Cog):
                 "league": league.strip(),
             }
         )
+        _collect_saved_opponents(cfg)
         self._save_data()
         await interaction.response.send_message(
             f"Added **{day.value} ({date_label})** — **{time_label}** vs **{opponent.strip()}** ({home_away.value}) `[{league.strip()}]`. "
